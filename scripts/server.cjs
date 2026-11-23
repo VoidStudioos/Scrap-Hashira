@@ -7,8 +7,9 @@ const PORT = 4000;
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 const server = http.createServer((req, res) => {
-  const parsed = url.parse(req.url, true);
-  const pathname = decodeURIComponent(parsed.pathname);
+  try {
+    const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost:4000'}`);
+    const pathname = decodeURIComponent(reqUrl.pathname);
 
   // Serve static files / API
   if (pathname === '/' || pathname === '/index.html') {
@@ -130,6 +131,25 @@ const server = http.createServer((req, res) => {
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('یافت نشد (404 Not Found)');
+  } catch (err) {
+    console.error('[Runner Error]', err);
+    try {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('خطای داخلی سرور');
+    } catch {}
+  }
+});
+
+server.on('error', (err) => {
+  console.error('[Server Error]', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Uncaught Exception]', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Unhandled Rejection]', reason);
 });
 
 server.listen(PORT, () => {
