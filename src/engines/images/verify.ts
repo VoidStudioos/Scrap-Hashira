@@ -75,13 +75,73 @@ export async function readBounded(response: Response, maxBytes: number) {
   }
   return new Blob(chunks);
 }
+export async function blobToText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') {
+    return blob.text();
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+export function sanitizeSvg(text: string): { text: string; modified: boolean } {
+  try {
+    const xml = new DOMParser().parseFromString(text, 'image/svg+xml');
+    if (xml.querySelector('parsererror') || xml.documentElement?.localName !== 'svg') {
+      return { text, modified: false };
+    }
+    let modified = false;
+    const dangerousElements = xml.querySelectorAll(
+      'script,foreignObject,animate,set,animateTransform,animateMotion',
+    );
+    if (dangerousElements.length > 0) {
+      dangerousElements.forEach((el) => el.remove());
+      modified = true;
+    }
+    for (const el of xml.querySelectorAll('*')) {
+      for (const a of [...el.attributes]) {
+        if (/^on/i.test(a.name) || /javascript:/i.test(a.value)) {
+          el.removeAttribute(a.name);
+          modified = true;
+        } else if (['href', 'xlink:href'].includes(a.name) && !/^(#|data:image\/)/i.test(a.value)) {
+          el.removeAttribute(a.name);
+          modified = true;
+        } else if (a.name === 'style') {
+          if (
+            /@import/i.test(a.value) ||
+            [...a.value.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)].some(
+              (m) => !m[1]!.startsWith('#') && !m[1]!.startsWith('data:image/'),
+            )
+          ) {
+            el.removeAttribute(a.name);
+            modified = true;
+          }
+        }
+      }
+    }
+    for (const el of xml.querySelectorAll('style')) {
+      if (/@import|url\(\s*["']?(?!#|data:image\/)/i.test(el.textContent || '')) {
+        el.remove();
+        modified = true;
+      }
+    }
+    if (modified) {
+      return { text: new XMLSerializer().serializeToString(xml), modified: true };
+    }
+    return { text, modified: false };
+  } catch {
+    return { text, modified: false };
+  }
+}
 export async function verifyImageBlob(
   blob: Blob,
   mime: string,
 ): Promise<{ width: number; height: number }> {
   if (signatureOnly(mime) || !mime.startsWith('image/')) return { width: 0, height: 0 };
   if (mime === 'image/svg+xml') {
-    const text = await blob.text();
+    const text = await blobToText(blob);
     const xml = new DOMParser().parseFromString(text, 'image/svg+xml');
     if (
       xml.querySelector('parsererror') ||

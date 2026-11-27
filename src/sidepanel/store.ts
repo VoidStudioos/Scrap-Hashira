@@ -25,7 +25,14 @@ export const useUI = create<UIState>((set) => ({
 export function selectPage(tabId: number, url: string) {
   const state = useUI.getState();
   if (state.tabId === tabId && canonical(state.url) === canonical(url)) return;
-  const originChanged = !state.url || new URL(state.url).origin !== new URL(url).origin;
+  let originChanged = true;
+  try {
+    const prevOrigin = state.url ? new URL(state.url).origin : '';
+    const nextOrigin = url ? new URL(url).origin : '';
+    originChanged = !prevOrigin || prevOrigin !== nextOrigin;
+  } catch {
+    originChanged = true;
+  }
   useUI.setState({
     tabId,
     url,

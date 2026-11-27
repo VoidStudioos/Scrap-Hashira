@@ -22,49 +22,289 @@ function readStructured(document: Document, selector: string) {
   }
   return out;
 }
-function cardRecord(el: Element, url: string, group: string, confidence: number): ExtractedRecord {
-  const title = el.querySelector(
-    '[itemprop="name"],h1,h2,h3,h4,[class*="title"],[class*="name"],a[title]',
-  );
-  const link = el.closest('a[href]') || title?.closest('a[href]') || el.querySelector('a[href]');
-  const price = el.querySelector(
-    '[itemprop="price"],[data-price],[class*="price"],[class*="cost"]',
-  );
-  const code = el.querySelector('[itemprop="sku"],[data-sku],[class*="sku"],[class*="code"]');
-  const raw: Record<string, unknown> = {
-    name: normalizeText(
-      [
-        title?.textContent,
-        el.getAttribute('aria-label'),
-        link?.textContent,
-        el.textContent,
-        el.querySelector('img')?.getAttribute('alt'),
-        el.getAttribute('title'),
-        el.querySelector('img')?.getAttribute('title'),
-      ]
-        .find((label) => label?.trim())
-        ?.slice(0, 250) || '',
-    ),
-  };
-  if (price)
-    raw.price =
-      price.getAttribute('content') ||
-      price.getAttribute('data-price') ||
-      price.textContent?.trim();
-  if (code)
-    raw.product_code =
-      code.getAttribute('content') || code.getAttribute('data-sku') || code.textContent?.trim();
-  if (!raw.product_code && typeof raw.name === 'string') {
-    const labeledCode = raw.name.match(/^([0-9۰-۹٠-٩]{1,20})\s*[-–:]\s*\S/u);
-    if (labeledCode && el.querySelector('img')) raw.product_code = labeledCode[1];
+function cleanCardName(rawText: string, excludes: (string | undefined | null)[]): string {
+  let text = normalizeText(rawText);
+  for (const ex of excludes) {
+    if (ex && ex.length >= 2) {
+      text = text.replace(normalizeText(ex), ' ');
+    }
   }
-  const specs: Record<string, string> = {};
-  for (const dt of el.querySelectorAll('dt'))
-    if (dt.nextElementSibling)
-      specs[normalizeText(dt.textContent || '')] = normalizeText(
-        dt.nextElementSibling.textContent || '',
-      );
-  if (Object.keys(specs).length) raw.specifications = specs;
+  return text
+    .replace(
+      /(?:افزودن به سبد خرید|افزودن به سبد|سبد خرید|خرید آنلاین|مشاهده جزئیات|مشاهده محصول|اطلاعات بیشتر|خرید اینترنتی|تومان|ریال|Add to cart|Buy now|Quick view)/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 250);
+}
+
+function rowToRecordFields(tr: Element): Record<string, unknown> {
+  const cells = [...tr.children].filter((c) => ['TD', 'TH'].includes(c.tagName));
+  const raw: Record<string, unknown> = {};
+
+  const table = tr.closest('table');
+  let headerTexts: string[] = [];
+  if (table) {
+    const ths = [...table.querySelectorAll('thead th, thead td')];
+    if (ths.length >= cells.length) {
+      headerTexts = ths.map((th) => normalizeText(th.textContent || ''));
+    } else {
+      const firstRow = table.querySelector('tr');
+      if (firstRow && firstRow !== tr) {
+        const firstRowCells = [...firstRow.children].filter((c) =>
+          ['TH', 'TD'].includes(c.tagName),
+        );
+        if (
+          firstRowCells.some((c) => c.tagName === 'TH') ||
+          firstRowCells.length === cells.length
+        ) {
+          headerTexts = firstRowCells.map((c) => normalizeText(c.textContent || ''));
+        }
+      }
+    }
+  }
+
+  cells.forEach((cell, idx) => {
+    const text = normalizeText(cell.textContent || '');
+    if (!text) return;
+    const header = headerTexts[idx];
+    if (header) {
+      raw[header] = text;
+      if (!raw.name && /^(نام|شرح|عنوان|کالا|قطعه|title|name|description)$/iu.test(header)) {
+        raw.name = text;
+      } else if (
+        !raw.product_code &&
+        /^(کد|فنی|شماره فنی|شناسه|sku|code|part\s*no|part\s*number)$/iu.test(header)
+      ) {
+        raw.product_code = text;
+      } else if (!raw.price && /^(قیمت|مبلغ|هزینه|price|cost)$/iu.test(header)) {
+        raw.price = text;
+      } else if (!raw.quantity && /^(تعداد|مقدار|واحد|qty|quantity|count)$/iu.test(header)) {
+        raw.quantity = text;
+      } else if (!raw.stock && /^(موجودی|وضعیت|انبار|stock|availability)$/iu.test(header)) {
+        raw.stock = text;
+      } else if (!raw.brand && /^(برند|سازنده|شرکت|brand|maker)$/iu.test(header)) {
+        raw.brand = text;
+      }
+    } else {
+      raw[`col_${idx + 1}`] = text;
+    }
+  });
+
+  if (!raw.name || !raw.price || !raw.product_code) {
+    for (let idx = 0; idx < cells.length; idx++) {
+      const text = normalizeText(cells[idx]!.textContent || '');
+      if (!text) continue;
+      if (
+        !raw.price &&
+        /^(?:[۰-۹0-9\s,.]+\s*(?:تومان|ریال|تومن)?|\$\d+|\€\d+)$/i.test(text) &&
+        /\d|[\u06F0-\u06F9]/.test(text)
+      ) {
+        raw.price = text;
+        continue;
+      }
+      if (
+        !raw.product_code &&
+        /^[a-zA-Z0-9\u06F0-\u06F9._-]{4,25}$/.test(text) &&
+        /\d|[\u06F0-\u06F9]/.test(text)
+      ) {
+        raw.product_code = text;
+        continue;
+      }
+      if (
+        !raw.stock &&
+        /^(?:موجود|ناموجود|در انبار|عدم موجودی|in stock|out of stock)$/i.test(text)
+      ) {
+        raw.stock = text;
+        continue;
+      }
+      if (!raw.name && text.length >= 3 && /[^\d\s,.-]/.test(text)) {
+        raw.name = text;
+      }
+    }
+  }
+
+  return raw;
+}
+
+export function tableToRecords(
+  table: { id: string; caption: string; headers: string[]; rows: string[][] },
+  url: string,
+): ExtractedRecord[] {
+  return table.rows
+    .filter((row) => row.some((c) => c && c.trim().length > 0))
+    .map((row) => {
+      const raw: Record<string, unknown> = {};
+      table.headers.forEach((h, colIdx) => {
+        const val = row[colIdx];
+        if (val !== undefined && val !== '') {
+          raw[h] = val;
+          if (!raw.name && /^(نام|شرح|عنوان|کالا|قطعه|title|name|description)$/iu.test(h)) {
+            raw.name = val;
+          } else if (
+            !raw.product_code &&
+            /^(کد|فنی|شماره فنی|شناسه|sku|code|part\s*no|part\s*number)$/iu.test(h)
+          ) {
+            raw.product_code = val;
+          } else if (!raw.price && /^(قیمت|مبلغ|هزینه|price|cost)$/iu.test(h)) {
+            raw.price = val;
+          } else if (!raw.quantity && /^(تعداد|مقدار|واحد|qty|quantity|count)$/iu.test(h)) {
+            raw.quantity = val;
+          } else if (!raw.stock && /^(موجودی|وضعیت|انبار|stock|availability)$/iu.test(h)) {
+            raw.stock = val;
+          } else if (!raw.brand && /^(برند|سازنده|شرکت|brand|maker)$/iu.test(h)) {
+            raw.brand = val;
+          }
+        }
+      });
+
+      if (!raw.name) {
+        const candidate = row.find((c) => c && c.length >= 3 && /[^\d\s,.-]/.test(c));
+        if (candidate) raw.name = candidate;
+      }
+      if (!raw.product_code) {
+        const candidate = row.find(
+          (c) => /^[a-zA-Z0-9\u06F0-\u06F9._-]{4,25}$/.test(c) && /\d|[\u06F0-\u06F9]/.test(c),
+        );
+        if (candidate) raw.product_code = candidate;
+      }
+
+      const fields = normalizeFields(raw);
+      return {
+        id: recordId(url, table.id, raw),
+        group: table.caption || 'Table',
+        raw,
+        fields,
+        sourceUrl: url,
+        imageUrls: [],
+        confidence: 0.88,
+        completeness: completeness(fields),
+      };
+    });
+}
+
+function cardRecord(el: Element, url: string, group: string, confidence: number): ExtractedRecord {
+  let raw: Record<string, unknown> = {};
+
+  if (el.tagName === 'TR') {
+    raw = rowToRecordFields(el);
+  } else {
+    const title = el.querySelector(
+      'h1,h2,h3,h4,[itemprop="name"],[class*="product-title"],[class*="product-name"],[class*="part-name"],[class*="part-title"],[class*="part-desc"],[class*="item-title"],[class*="item-name"],[class*="kala-title"],[class*="kala-name"],[class*="shahr"],[class*="sharh"],[class*="onvan"],[class*="title"]:not([class*="brand"]):not([class*="site"]):not([class*="cat"]):not([class*="tag"]),[class*="name"]:not([class*="brand"]):not([class*="user"]):not([class*="cat"]):not([class*="tag"]):not([class*="file"]),a[title]',
+    );
+    const link = el.closest('a[href]') || title?.closest('a[href]') || el.querySelector('a[href]');
+    const price = el.querySelector(
+      '[itemprop="price"],[data-price],[class*="price"],[class*="cost"],[class*="gheymat"],[class*="toman"],[class*="rial"],.c-price__value',
+    );
+    const code = el.querySelector(
+      '[itemprop="sku"],[data-sku],[class*="sku"],[class*="code"],[class*="part-number"],[class*="part-no"],[class*="technical-code"],[data-part-id],[data-part-number],[class*="kala-code"],[class*="shenase"]',
+    );
+    const brandEl = el.querySelector(
+      '[itemprop="brand"],[data-brand],[class*="brand"],[class*="sazandeh"],[class*="sherkat"]',
+    );
+    const stockEl = el.querySelector(
+      '[itemprop="availability"],[class*="stock"],[class*="inventory"],[class*="mojoodi"]',
+    );
+    const carEl = el.querySelector('[class*="car-model"],[class*="vehicle"],[class*="khodro"]');
+
+    let titleText = title?.textContent?.trim();
+    if (
+      !titleText &&
+      link &&
+      link.textContent &&
+      link.textContent.trim().length <= 120 &&
+      link.textContent.trim() !== el.textContent?.trim()
+    ) {
+      titleText = link.textContent.trim();
+    }
+    if (!titleText) {
+      titleText =
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        el.querySelector('img')?.getAttribute('alt') ||
+        el.querySelector('img')?.getAttribute('title') ||
+        '';
+    }
+    if (!titleText && el.textContent) {
+      titleText = cleanCardName(el.textContent, [
+        price?.textContent,
+        code?.textContent,
+        brandEl?.textContent,
+        stockEl?.textContent,
+      ]);
+    }
+
+    raw = {
+      name: normalizeText(titleText || '').slice(0, 250),
+    };
+
+    if (price)
+      raw.price =
+        price.getAttribute('content') ||
+        price.getAttribute('data-price') ||
+        price.textContent?.trim();
+    if (code)
+      raw.product_code =
+        code.getAttribute('content') ||
+        code.getAttribute('data-sku') ||
+        code.getAttribute('data-part-number') ||
+        code.getAttribute('data-part-id') ||
+        code.textContent?.trim();
+    if (!raw.product_code && typeof raw.name === 'string') {
+      const labeledCode = raw.name.match(/^([0-9۰-۹٠-٩]{1,20})\s*[-–:]\s*\S/u);
+      if (labeledCode && el.querySelector('img')) raw.product_code = labeledCode[1];
+    }
+    if (brandEl) raw.brand = brandEl.getAttribute('content') || brandEl.textContent?.trim();
+    if (stockEl) raw.stock = stockEl.getAttribute('content') || stockEl.textContent?.trim();
+    if (carEl) raw.car_model = carEl.textContent?.trim();
+
+    const desc = el.querySelector(
+      '[itemprop="description"],[class*="description"],[class*="desc"],[class*="details"],[class*="summary"],[class*="tozihat"],[class*="sharh"],[class*="intro"],[class*="caption"],p',
+    );
+    if (desc && desc !== title) {
+      const descText = normalizeText(desc.textContent || '');
+      if (descText && descText !== raw.name && descText.length > 5) {
+        raw.description = descText.slice(0, 1500);
+      }
+    }
+
+    if (group === 'detail') {
+      const paragraphs = [
+        ...el.querySelectorAll(
+          'p,article,[class*="content"],[class*="entry-content"],[class*="body"],[class*="post-content"]',
+        ),
+      ]
+        .map((p) => normalizeText(p.textContent || ''))
+        .filter((t) => t.length > 15);
+      if (paragraphs.length) {
+        raw.content = paragraphs.join('\n\n').slice(0, 10000);
+      }
+    }
+
+    const specs: Record<string, string> = {};
+    for (const dt of el.querySelectorAll('dt')) {
+      if (dt.nextElementSibling) {
+        specs[normalizeText(dt.textContent || '')] = normalizeText(
+          dt.nextElementSibling.textContent || '',
+        );
+      }
+    }
+    for (const row of el.querySelectorAll(
+      '[class*="spec-item"],[class*="spec-row"],[class*="attribute-row"],[class*="property-row"]',
+    )) {
+      const label = row.querySelector('[class*="label"],[class*="title"],[class*="key"]');
+      const val = row.querySelector('[class*="value"],[class*="val"]');
+      if (label && val) {
+        const lText = normalizeText(label.textContent || '');
+        const vText = normalizeText(val.textContent || '');
+        if (lText && vText) specs[lText] = vText;
+      }
+    }
+    if (Object.keys(specs).length) raw.specifications = specs;
+  }
+
+  const link = el.closest('a[href]') || el.querySelector('a[href]');
   const detail = link?.getAttribute('href')
     ? canonical(link.getAttribute('href')!, url)
     : undefined;
@@ -197,16 +437,95 @@ export function detect(
     }
     node = walker.nextNode();
   }
+  const rawText = document.body?.innerText || document.body?.textContent || '';
+  const text = rawText
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\r\n|\r/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
   candidates.sort((a, b) => b.confidence - a.confidence || b.count - a.count);
+  const tables = extractTables(document, url);
+  for (const table of tables) {
+    if (table.rows.length >= 1) {
+      const gid = 'g_' + table.id;
+      if (!candidates.some((c) => c.id === gid)) {
+        candidates.push({
+          id: gid,
+          selector: 'table',
+          label: `${table.caption} (${table.rows.length} rows)`,
+          count: table.rows.length,
+          confidence: 0.85,
+          fields: table.headers.slice(0, 8),
+        });
+      }
+    }
+  }
+  if (text && text.length > 30) {
+    const gid = 'g_full_page_text';
+    if (!candidates.some((c) => c.id === gid)) {
+      candidates.push({
+        id: gid,
+        selector: 'body',
+        label: 'متن کامل صفحه (Full Page Text)',
+        count: 1,
+        confidence: 0.35,
+        fields: ['title', 'url', 'content', 'word_count'],
+      });
+    }
+  }
+
   const selected = candidates.find((c) => c.id === options.candidateId) || candidates[0];
   const selectedGroups = options.candidateIds?.length
     ? candidates.filter((c) => options.candidateIds!.includes(c.id))
     : selected
       ? [selected]
       : [];
-  let records: ExtractedRecord[] = selectedGroups.flatMap((c) =>
-    (groups.get(c.id) || []).map((el) => cardRecord(el, url, c.id, c.confidence)),
-  );
+  let records: ExtractedRecord[] = selectedGroups.flatMap((c) => {
+    if (c.id === 'g_full_page_text') {
+      const words = text.split(/\s+/).filter(Boolean).length;
+      return [
+        {
+          id: recordId(url, 'full_page', { url, title: document.title }),
+          group: 'Full Page Text',
+          raw: {
+            title: document.title,
+            url,
+            content: text,
+            word_count: words,
+          },
+          fields: {
+            title: document.title,
+            url,
+            content: text,
+            word_count: words,
+          },
+          sourceUrl: url,
+          imageUrls: [],
+          confidence: 0.95,
+          completeness: 100,
+        },
+      ];
+    }
+    if (c.id.startsWith('g_t_')) {
+      const tableId = c.id.replace(/^g_/, '');
+      const t = tables.find((x) => x.id === tableId);
+      return t ? tableToRecords(t, url) : [];
+    }
+    return (groups.get(c.id) || []).map((el) => cardRecord(el, url, c.id, c.confidence));
+  });
+
+  if (!records.length && tables.length) {
+    for (const table of tables) {
+      if (table.rows.length >= 1) {
+        const tableRecs = tableToRecords(table, url);
+        if (tableRecs.length) {
+          records = tableRecs;
+          break;
+        }
+      }
+    }
+  }
   const jsonRecords: ExtractedRecord[] = [];
   const visit = (data: unknown, depth = 0) => {
     if (depth > 10 || !data || typeof data !== 'object') return;
@@ -261,23 +580,28 @@ export function detect(
   };
   structured.forEach((s) => visit(s));
   if (jsonRecords.length) {
-    const byDetail = new Map(records.map((r) => [r.detailUrl || String(r.fields.name), r]));
-    for (const record of jsonRecords) {
-      const key = record.detailUrl || String(record.fields.name);
-      const prev = byDetail.get(key);
-      byDetail.set(
-        key,
-        prev
-          ? {
-              ...record,
-              raw: { ...prev.raw, ...record.raw },
-              fields: { ...prev.fields, ...record.fields },
-              imageUrls: [...new Set([...prev.imageUrls, ...record.imageUrls])],
-            }
-          : record,
-      );
+    const hasDomCards = records.some((r) => r.group !== 'Full Page Text');
+    if (!hasDomCards) {
+      records = jsonRecords;
+    } else {
+      const byDetail = new Map(records.map((r) => [r.detailUrl || String(r.fields.name), r]));
+      for (const record of jsonRecords) {
+        const key = record.detailUrl || String(record.fields.name);
+        const prev = byDetail.get(key);
+        byDetail.set(
+          key,
+          prev
+            ? {
+                ...record,
+                raw: { ...prev.raw, ...record.raw },
+                fields: { ...prev.fields, ...record.fields },
+                imageUrls: [...new Set([...prev.imageUrls, ...record.imageUrls])],
+              }
+            : record,
+        );
+      }
+      records = [...byDetail.values()];
     }
-    records = [...byDetail.values()];
   }
   if (!records.length && document.querySelector('h1')) {
     const el = document.querySelector('main,[role="main"],article') || document.body;
@@ -327,7 +651,7 @@ export function detect(
     document.querySelector<HTMLAnchorElement>('a[rel="next"],link[rel="next"]') ||
     [...document.querySelectorAll<HTMLAnchorElement>('a[href]')].find(
       (a) =>
-        /^(next|بعدی|صفحه بعد|›|»|→)$/i.test(a.textContent?.trim() || '') ||
+        /^(next|بعدی|صفحه بعد|صفحه بعدی|›|»|→)$/i.test(a.textContent?.trim() || '') ||
         /next/i.test(a.getAttribute('aria-label') || ''),
     );
   const more = [...document.querySelectorAll<HTMLElement>('button,[role="button"]')].find(
@@ -336,9 +660,6 @@ export function detect(
       !e.matches('[disabled],[aria-hidden="true"]') &&
       /^(load more|show more|بیشتر|نمایش بیشتر|بارگذاری بیشتر)$/i.test(e.textContent?.trim() || ''),
   );
-  const text = (document.body?.innerText || document.body?.textContent || '')
-    .replace(/\s+/g, ' ')
-    .trim();
   const status = (
     document.defaultView?.performance.getEntriesByType('navigation')[0] as
       (PerformanceNavigationTiming & { responseStatus?: number }) | undefined
@@ -398,7 +719,7 @@ export function detect(
     title: document.title,
     records,
     images,
-    tables: extractTables(document, url),
+    tables,
     links,
     candidates,
     structured,
@@ -418,7 +739,7 @@ export function detect(
     profileResults,
     warnings,
     html: options.fullCapture ? sanitizeCapture(document) : undefined,
-    text: options.fullCapture ? text.slice(0, 2_000_000) : undefined,
+    text: text.slice(0, 2_000_000),
     status,
     authWall,
     next: nextEl ? webUrl(nextEl.getAttribute('href') || '', url) : undefined,

@@ -96,6 +96,10 @@ export function App() {
           scrollSteps: config.scrollSteps,
           timeoutMs: config.timeoutMs,
           loadMoreClicks: config.loadMoreClicks,
+          fullCapture: config.fullCapture,
+          autoPages: config.autoPages,
+          userAgent: settings.userAgent,
+          customHeaders: settings.customHeaders,
         },
       });
       const active = useUI.getState();

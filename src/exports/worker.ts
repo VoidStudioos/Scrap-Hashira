@@ -64,10 +64,20 @@ self.onmessage = async (event: MessageEvent<{ jobId: string; format: ExportForma
         'Text and resource export exceed the configured memory budget. Choose streaming JSONL or a smaller job.',
       );
     const records = await db.records.where('jobId').equals(jobId).toArray();
-    const rows = records.map(flattenRecord);
     const pages = await db.snapshots.where('jobId').equals(jobId).toArray();
     const logs = await db.logs.where('jobId').equals(jobId).toArray();
     const tables = pages.flatMap((p) => p.tables);
+    let rows: Record<string, unknown>[] = records.map(flattenRecord);
+    if (!rows.length && tables.length) {
+      rows = tables.flatMap((t) =>
+        t.rows.map((r, i) => ({
+          id: `${t.id}_${i + 1}`,
+          table: t.caption || `Table ${i + 1}`,
+          source_url: t.sourceUrl,
+          ...Object.fromEntries(t.headers.map((h, col) => [h, r[col] || ''])),
+        })),
+      );
+    }
     let blob: Blob;
     let extension: string = format;
     if (format === 'json')

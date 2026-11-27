@@ -70,13 +70,13 @@ export async function setJobState(id: string, state: JobState) {
     await db.pages
       .where('jobId')
       .equals(id)
-      .filter((p) => p.state === 'BLOCKED')
-      .modify({ state: 'PENDING', error: undefined });
+      .filter((p) => p.state === 'BLOCKED' || p.state === 'FAILED')
+      .modify({ state: 'PENDING', attempts: 0, error: undefined, nextAt: 0 });
     await db.resources
       .where('jobId')
       .equals(id)
-      .filter((r) => r.state === 'BLOCKED')
-      .modify({ state: 'PENDING', error: undefined });
+      .filter((r) => r.state === 'BLOCKED' || r.state === 'FAILED')
+      .modify({ state: 'PENDING', attempts: 0, error: undefined, nextAt: 0 });
   }
   if (state === 'PAUSED' || state === 'CANCELLED' || state === 'RUNNING')
     for (const resource of await db.resources

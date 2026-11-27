@@ -189,6 +189,7 @@ export function validateConfig(input: Partial<CrawlConfig>): CrawlConfig {
     maxResourceMB: clamp(c.maxResourceMB, 1, 100),
     scrollSteps: Math.floor(clamp(c.scrollSteps, 0, 30)),
     loadMoreClicks: Math.floor(clamp(c.loadMoreClicks, 0, 20)),
+    autoPages: Math.floor(clamp(c.autoPages ?? 1, 1, 20)),
     include: c.include.slice(0, 50),
     exclude: c.exclude.slice(0, 50),
     branches: c.branches.filter((v) => !!webUrl(v)).slice(0, 100),

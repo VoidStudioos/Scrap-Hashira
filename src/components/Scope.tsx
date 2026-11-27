@@ -50,6 +50,12 @@ export function Scope() {
       max: 30,
     },
     {
+      key: 'autoPages',
+      label: settings.language === 'fa' ? 'صفحات خودکار (پیمایش)' : 'Auto pages (pagination)',
+      min: 1,
+      max: 10,
+    },
+    {
       key: 'loadMoreClicks',
       label: settings.language === 'fa' ? 'کلیک نمایش بیشتر' : 'Load More clicks',
       min: 0,

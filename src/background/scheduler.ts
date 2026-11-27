@@ -108,7 +108,7 @@ export async function checkpoint(task: PageTask, job: Job, data: Detection) {
       kind: link.kind,
       state: 'PENDING',
       attempts: 0,
-      nextAt: now + job.config.delayMs,
+      nextAt: now + Math.round(job.config.delayMs * (0.85 + Math.random() * 0.3)),
     });
   }
   let scheduledCount = 0;
@@ -554,7 +554,9 @@ export async function pump() {
         .limit(Math.min(job.config.pageConcurrency, job.pageLimit || job.config.pageConcurrency))
         .toArray();
       if (pending.length)
-        await db.jobs.update(job.id, { blockedUntil: Date.now() + job.config.delayMs });
+        await db.jobs.update(job.id, {
+          blockedUntil: Date.now() + Math.round(job.config.delayMs * (0.8 + Math.random() * 0.4)),
+        });
       const pageResults = await Promise.allSettled(pending.map((p) => processPage(p, job)));
       for (const r of pageResults)
         if (r.status === 'rejected')

@@ -1,4 +1,25 @@
 import { defineConfig } from '@playwright/test';
+import { existsSync } from 'node:fs';
+
+export function findChromeExecutable(): string | undefined {
+  if (process.env.HASHIRA_CHROMIUM_PATH && existsSync(process.env.HASHIRA_CHROMIUM_PATH)) {
+    return process.env.HASHIRA_CHROMIUM_PATH;
+  }
+  if (process.env.HASHIRA_NATIVE_CHROME && existsSync(process.env.HASHIRA_NATIVE_CHROME)) {
+    return process.env.HASHIRA_NATIVE_CHROME;
+  }
+  const candidates = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    (process.env.LOCALAPPDATA || '') + '\\Google\\Chrome\\Application\\chrome.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ];
+  return candidates.find((c) => c && existsSync(c));
+}
+
 export default defineConfig({
   testDir: 'tests/e2e',
   timeout: 90000,
@@ -13,7 +34,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
     actionTimeout: 10000,
     launchOptions: {
-      executablePath: process.env.HASHIRA_CHROMIUM_PATH || undefined,
+      executablePath: findChromeExecutable(),
       args: ['--no-sandbox', '--disable-gpu'],
     },
   },

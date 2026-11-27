@@ -158,7 +158,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
           .equals(id)
           .filter((r) => r.state === 'FAILED' || r.state === 'BLOCKED')
           .modify({ state: 'PENDING', attempts: 0, error: undefined, nextAt: 0 });
-        await db.jobs.update(id, { state: 'PAUSED', lastError: undefined });
+        await db.jobs.update(id, { state: 'RUNNING', lastError: undefined, blockedUntil: 0 });
+        void pump();
         return true;
       }
       case 'APPROVE_ORIGIN': {

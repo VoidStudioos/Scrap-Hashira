@@ -141,6 +141,7 @@ export interface CrawlConfig {
   traverse?: 'all' | 'details' | 'pagination' | 'categories';
   profileIds?: string[];
   candidateIds?: string[];
+  autoPages?: number;
 }
 export interface Job {
   id: string;
@@ -316,10 +317,14 @@ export const DEFAULT_CONFIG: CrawlConfig = {
   performance: 'BALANCED',
   approvedResourceOrigins: [],
   apiPaths: [],
+  autoPages: 1,
 };
 export interface Settings {
   language: 'en' | 'fa';
   theme: 'dark' | 'light';
   config: CrawlConfig;
+  webhookUrl?: string;
+  userAgent?: string;
+  customHeaders?: string;
 }
 export type Response<T> = { ok: true; data: T } | { ok: false; error: string };

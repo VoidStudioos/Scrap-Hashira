@@ -1,6 +1,8 @@
 import type { ExtractedRecord, Profile } from '../../types';
 import { globMatch, webUrl } from '../../security/policy';
 import { resolveRule, structuralFingerprint } from './selectors';
+import { BUILTIN_PRESETS } from './presets';
+export { BUILTIN_PRESETS } from './presets';
 import {
   completeness,
   normalizeFields,
@@ -10,7 +12,8 @@ import {
 } from '../normalization';
 export function matchingProfiles(profiles: Profile[], url: string) {
   const u = new URL(url);
-  return profiles
+  const all = [...(profiles || []), ...BUILTIN_PRESETS];
+  return all
     .filter(
       (p) =>
         p &&

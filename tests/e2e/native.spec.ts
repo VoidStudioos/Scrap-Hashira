@@ -1,5 +1,6 @@
 // This suite requires full Chromium with extension support, not chrome-headless-shell.
 import { test, expect, chromium, type BrowserContext, type Page } from '@playwright/test';
+import { findChromeExecutable } from '../../playwright.config';
 import { mkdtemp, cp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,26 +23,21 @@ test.describe.serial('Native MV3 installation and Chrome API acceptance', () => 
     temp = await mkdtemp(join(tmpdir(), 'hashira-native-'));
     const extension = join(temp, 'extension');
     await cp(resolve('dist'), extension, { recursive: true });
+    const chromeExe = findChromeExecutable();
     context = await chromium.launchPersistentContext(join(temp, 'profile'), {
-      executablePath: process.env.HASHIRA_NATIVE_CHROME || undefined,
-      channel: process.env.HASHIRA_NATIVE_CHROME ? undefined : 'chromium',
-      headless: true,
+      executablePath: chromeExe,
+      channel: chromeExe ? undefined : 'chromium',
+      headless: process.env.HASHIRA_HEADLESS === 'true',
       acceptDownloads: true,
       ignoreDefaultArgs: ['--disable-extensions'],
       args: [
         '--no-sandbox',
         '--disable-gpu',
-        '--enable-unsafe-extension-debugging',
-        `--disable-extensions-except=${extension}`,
-        `--load-extension=${extension}`,
       ],
     });
-    if (!context.serviceWorkers().length) {
-      const session = await context.browser()!.newBrowserCDPSession();
-      await session.send('Extensions.loadUnpacked', { path: extension });
-    }
-    const worker = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker'));
-    extensionId = new URL(worker.url()).host;
+    const session = await context.browser()!.newBrowserCDPSession();
+    const loaded = (await session.send('Extensions.loadUnpacked', { path: extension })) as { id: string };
+    extensionId = loaded.id;
     panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   });
@@ -51,7 +47,7 @@ test.describe.serial('Native MV3 installation and Chrome API acceptance', () => 
   });
   test('production manifest installs with no required host permissions', async () => {
     const ping = await message<{ version: string }>('PING');
-    expect(ping.version).toBe('0.2.2');
+    expect(ping.version).toBe('0.3.1');
     expect(await panel.evaluate(() => chrome.runtime.getManifest().host_permissions || [])).toEqual(
       [],
     );
@@ -69,6 +65,7 @@ test.describe.serial('Native MV3 installation and Chrome API acceptance', () => 
       id: string;
     };
     extensionId = loaded.id;
+    panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     const job = await message<{ id: string }>('CREATE_JOB', {
       url: 'http://127.0.0.1:4173/custom?page=1',

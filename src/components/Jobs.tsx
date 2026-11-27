@@ -13,6 +13,8 @@ export function JobCard({ job, exports = false }: { job: Job; exports?: boolean 
   const data = useLive(() => stats(job.id), [job.id]);
   const resources = useLive(() => db.resources.where('jobId').equals(job.id).toArray(), [job.id]);
   const [percent, setPercent] = useState<number | undefined>();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showExports, setShowExports] = useState(exports);
   const act = (fn: () => Promise<unknown>) => {
     void fn().catch((e) => set({ notice: String(e) }));
   };
@@ -20,7 +22,14 @@ export function JobCard({ job, exports = false }: { job: Job; exports?: boolean 
     ...new Set(
       resources
         ?.filter((r) => r.state === 'BLOCKED' && r.url.startsWith('http'))
-        .map((r) => new URL(r.url).origin) || [],
+        .map((r) => {
+          try {
+            return new URL(r.url).origin;
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean) || [],
     ),
   ].filter((o) => o !== job.origin);
   return (
@@ -34,7 +43,7 @@ export function JobCard({ job, exports = false }: { job: Job; exports?: boolean 
       </p>
       <div className="metrics-strip">
         {data?.processed || 0}/{data?.discovered || 0} {t.pages} · {data?.records || 0} {t.records}{' '}
-        · {data?.downloaded || 0} {t.downloaded}· {data?.videosDownloaded || 0}/{data?.videos || 0}{' '}
+        · {data?.downloaded || 0} {t.downloaded} · {data?.videosDownloaded || 0}/{data?.videos || 0}{' '}
         {settings.language === 'fa' ? 'ویدئو' : 'Videos'}
       </div>
       {data && data.discovered > 0 && (
@@ -95,29 +104,35 @@ export function JobCard({ job, exports = false }: { job: Job; exports?: boolean 
         )}
         <button
           onClick={() => {
-            set({ nav: 'exports' });
+            setShowExports((prev) => !prev);
           }}
         >
-          {t.export}
+          {t.export} {showExports ? '▲' : '▼'}
         </button>
         {job.state !== 'RUNNING' && (
           <button
+            className={confirmDelete ? 'warning' : ''}
             onClick={() => {
-              if (
-                window.confirm(
-                  settings.language === 'fa'
-                    ? 'داده محلی این کار حذف شود؟ فایل‌های Downloads باقی می‌مانند.'
-                    : 'Delete this job’s local data? Files already in Downloads are retained.',
-                )
-              )
+              if (confirmDelete) {
                 act(() => command('DELETE_JOB', { id: job.id }));
+                setConfirmDelete(false);
+              } else {
+                setConfirmDelete(true);
+                setTimeout(() => setConfirmDelete(false), 5000);
+              }
             }}
           >
-            {settings.language === 'fa' ? 'حذف داده محلی' : 'Delete local data'}
+            {confirmDelete
+              ? settings.language === 'fa'
+                ? 'مطمئنید؟ کلیک مجدد برای حذف'
+                : 'Confirm Delete?'
+              : settings.language === 'fa'
+                ? 'حذف داده محلی'
+                : 'Delete local data'}
           </button>
         )}
       </div>
-      {exports && (
+      {(exports || showExports) && (
         <div className="export-options">
           {(['json', 'jsonl', 'csv', 'xlsx', 'zip', 'html'] as ExportFormat[]).map((format) => (
             <button
