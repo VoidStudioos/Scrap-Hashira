@@ -3,6 +3,7 @@ import { analyzeSemantics } from '../semantics';
 import type { Detection, ExtractedRecord, Profile, SchemaCandidate } from '../../types';
 import { adapters } from './adapters';
 import { extractTables } from './tables';
+import { collectRoots, queryAllDeep } from './dom';
 import { applyProfile, matchingProfiles } from '../learning';
 import { cssPath, structuralFingerprint, resolveRule } from '../learning/selectors';
 import { discoverLinks } from '../explorer';
@@ -22,7 +23,7 @@ function readStructured(document: Document, selector: string) {
   }
   return out;
 }
-function spacedElementText(el: Element, multiline = false): string {
+function spacedElementText(el: Node, multiline = false): string {
   const blockTags = new Set([
     'DIV',
     'P',
@@ -51,7 +52,8 @@ function spacedElementText(el: Element, multiline = false): string {
       return;
     }
     if (node.nodeType !== 1) return;
-    const tag = (node as Element).tagName;
+    const elNode = node as Element;
+    const tag = elNode.tagName;
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tag)) return;
     if (tag === 'BR') {
       parts.push(multiline ? '\n' : ' ');
@@ -60,6 +62,9 @@ function spacedElementText(el: Element, multiline = false): string {
     const isBlock = blockTags.has(tag);
     if (isBlock) parts.push(multiline ? '\n' : ' ');
     for (const child of [...node.childNodes]) walk(child);
+    if (elNode.shadowRoot) {
+      for (const sChild of [...elNode.shadowRoot.childNodes]) walk(sChild);
+    }
     if (isBlock) parts.push(multiline ? '\n' : ' ');
   };
   walk(el);
@@ -399,13 +404,26 @@ export function detect(
   } = {},
 ): Detection {
   const warnings: string[] = [];
+  const origin = (() => {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return undefined;
+    }
+  })();
+  const roots = collectRoots(document, origin);
   const structured = readStructured(document, 'script[type="application/ld+json"]');
   const embedded = readStructured(document, 'script[type="application/json"]');
   const candidates: SchemaCandidate[] = [];
   const groups = new Map<string, Element[]>();
-  const add = (selector: string, label: string, confidence: number) => {
+  const add = (
+    selector: string,
+    label: string,
+    confidence: number,
+    explicitNodes?: Element[],
+  ) => {
     try {
-      const nodes = [...document.querySelectorAll(selector)].slice(0, 10000);
+      const nodes = (explicitNodes || queryAllDeep(roots, selector)).slice(0, 10000);
       if (nodes.length) {
         const id = 'g_' + hashText(selector);
         if (!groups.has(id)) {
@@ -433,58 +451,79 @@ export function detect(
     '[role="list"] > [role="listitem"]',
   ])
     add(selector, 'Semantic records', 0.82);
-  const walker = document.createTreeWalker(
-    document.body || document.documentElement,
-    NodeFilter.SHOW_ELEMENT,
-  );
-  let node = walker.nextNode(),
-    visited = 0;
-  while (node && visited++ < 15000) {
-    const parent = node as Element;
-    const children = [...parent.children].filter(
-      (c) =>
-        !['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'NAV', 'HEADER', 'FOOTER'].includes(c.tagName),
-    );
-    if (
-      children.length >= 2 &&
-      children.length <= 500 &&
-      !parent.closest('nav,header,footer,table,[data-hashira-overlay]')
-    ) {
-      const buckets = new Map<string, Element[]>();
-      for (const child of children) {
-        const key = structuralFingerprint(child);
-        buckets.set(key, [...(buckets.get(key) || []), child]);
-      }
-      for (const similar of buckets.values()) {
-        if (
-          similar.length >= 2 &&
-          similar.length / children.length >= 0.4 &&
-          (similar[0]!.textContent!.trim().length > 2 ||
-            (similar[0]!.matches('li,button,[role=button],[role=treeitem]') &&
-              similar[0]!.querySelector('img'))) &&
-          similar[0]!.querySelector('a,img,h2,h3,h4,dl')
-        ) {
-          const first = similar[0]!;
-          const classes = [...first.classList]
-            .filter((c) => /^[a-z_-][a-z0-9_-]*$/i.test(c))
-            .slice(0, 2);
-          const suffix = first.tagName.toLowerCase() + classes.map((c) => '.' + c).join('');
-          const selector = cssPath(parent) + ' > ' + suffix;
-          const richness = first.querySelectorAll('img,h2,h3,h4,[class*="price"],dl').length;
-          add(
-            selector,
-            'Repeated ' + first.tagName.toLowerCase(),
-            Math.min(0.88, 0.45 + Math.min(similar.length, 10) * 0.02 + richness * 0.06),
-          );
+
+  let visited = 0;
+  for (let rIdx = 0; rIdx < roots.length && visited < 15000; rIdx++) {
+    const scopeRoot = roots[rIdx]!;
+    const doc = scopeRoot as Document;
+    const walkStart: Node = doc.body || doc.documentElement || (scopeRoot as Node);
+    const walker = document.createTreeWalker(walkStart, NodeFilter.SHOW_ELEMENT);
+    let node = walker.nextNode();
+    while (node && visited++ < 15000) {
+      const parent = node as Element;
+      const children = [...parent.children].filter(
+        (c) =>
+          !['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'NAV', 'HEADER', 'FOOTER'].includes(c.tagName),
+      );
+      if (
+        children.length >= 2 &&
+        children.length <= 500 &&
+        !parent.closest('nav,header,footer,table,[data-hashira-overlay]')
+      ) {
+        const buckets = new Map<string, Element[]>();
+        for (const child of children) {
+          const key = structuralFingerprint(child);
+          buckets.set(key, [...(buckets.get(key) || []), child]);
+        }
+        for (const similar of buckets.values()) {
+          if (
+            similar.length >= 2 &&
+            similar.length / children.length >= 0.4 &&
+            (similar[0]!.textContent!.trim().length > 2 ||
+              (similar[0]!.matches('li,button,[role=button],[role=treeitem]') &&
+                similar[0]!.querySelector('img'))) &&
+            similar[0]!.querySelector('a,img,h2,h3,h4,dl')
+          ) {
+            const first = similar[0]!;
+            const classes = [...first.classList]
+              .filter((c) => /^[a-z_-][a-z0-9_-]*$/i.test(c))
+              .slice(0, 2);
+            const suffix = first.tagName.toLowerCase() + classes.map((c) => '.' + c).join('');
+            const prefix = rIdx === 0 ? cssPath(parent) : `sub[${rIdx}] ${cssPath(parent, scopeRoot)}`;
+            const selector = prefix + ' > ' + suffix;
+            const richness = first.querySelectorAll('img,h2,h3,h4,[class*="price"],dl').length;
+            add(
+              selector,
+              (rIdx === 0 ? 'Repeated ' : 'Shadow/Frame ') + first.tagName.toLowerCase(),
+              Math.min(0.88, 0.45 + Math.min(similar.length, 10) * 0.02 + richness * 0.06),
+              rIdx === 0 ? undefined : similar,
+            );
+          }
         }
       }
+      node = walker.nextNode();
     }
-    node = walker.nextNode();
   }
-  const rawText =
-    document.body?.innerText ||
-    (document.body ? spacedElementText(document.body, true) : '');
-  const text = normalizeText(rawText, true);
+  const hasShadowOrFrames = roots.length > 1;
+  const subFrameTexts = roots
+    .slice(1)
+    .map((r) => {
+      const d = r as Document;
+      const container: Node = d.body || (r as Node);
+      return container ? spacedElementText(container, true) : '';
+    })
+    .filter(Boolean);
+  const rawMainText = hasShadowOrFrames
+    ? document.body
+      ? spacedElementText(document.body, true)
+      : ''
+    : document.body?.innerText || (document.body ? spacedElementText(document.body, true) : '');
+  const text = normalizeText(
+    [rawMainText, ...(hasShadowOrFrames ? subFrameTexts.filter((t) => !rawMainText.includes(t)) : [])]
+      .filter(Boolean)
+      .join('\n\n'),
+    true,
+  );
 
   const tables = extractTables(document, url);
   for (const table of tables) {
@@ -496,7 +535,7 @@ export function detect(
           selector: 'table',
           label: `${table.caption} (${table.rows.length} rows)`,
           count: table.rows.length,
-          confidence: 0.85,
+          confidence: table.rows.length >= 2 ? 0.85 : 0.65,
           fields: table.headers.slice(0, 8),
         });
       }

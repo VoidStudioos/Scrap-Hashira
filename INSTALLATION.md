@@ -51,6 +51,7 @@ hashira-export/
   data/products.json
   data/products.csv
   data/products.xlsx
+  data/products.sql
   data/tables.json
   pages/page-0001.html
   images/<product>/<content-hash>.<original-extension>

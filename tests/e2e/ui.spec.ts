@@ -293,5 +293,10 @@ test('preview runs AI categorization and settings persist webhook, AI and Google
   await page.getByRole('button', { name: /AI Insights/i }).click();
   await expect(page.locator('.ai-card')).toBeVisible();
   await expect(page.locator('.ai-card .preset-row button').first()).toContainText('All (25)');
+
+  await page.getByRole('button', { name: 'Smart Learning', exact: true }).click();
+  await page.getByText(/Built-in Iranian Site Presets/i).click();
+  await page.getByRole('button', { name: 'Customize preset', exact: true }).first().click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(/Custom/i);
   expect(errors).toEqual([]);
 });

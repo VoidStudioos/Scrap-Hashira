@@ -5,7 +5,7 @@ import { uid } from '../utils/core';
 import { command, useUI } from '../sidepanel/store';
 import { messages } from '../localization';
 import { useLive } from '../sidepanel/useLive';
-import { validateProfile } from '../engines/learning';
+import { BUILTIN_PRESETS, validateProfile } from '../engines/learning';
 export function Learning() {
   const { settings, url, tabId, set, config } = useUI();
   const t = messages[settings.language];
@@ -305,6 +305,42 @@ export function Learning() {
             </div>
           </div>
         ))}
+      <details style={{ marginTop: '14px', marginBottom: '12px' }}>
+        <summary>
+          {settings.language === 'fa'
+            ? `✨ پروفایل‌های آماده سایت‌های ایرانی (${BUILTIN_PRESETS.length})`
+            : `✨ Built-in Iranian Site Presets (${BUILTIN_PRESETS.length})`}
+        </summary>
+        {BUILTIN_PRESETS.map((preset) => (
+          <div className="profile-card" key={preset.id}>
+            <strong>{preset.name}</strong>
+            <small dir="ltr">
+              {preset.origin} · {preset.record.css}
+            </small>
+            <div className="button-row">
+              <button
+                className="compact"
+                onClick={() => {
+                  setEditingId(undefined);
+                  setName(`${preset.name} (Custom)`);
+                  setRecord(preset.record.css);
+                  setFingerprint('');
+                  setFields(Object.entries(preset.fields).map(([name, rule]) => ({ name, rule })));
+                  setPatterns(preset.patterns.join('\n'));
+                  set({
+                    notice:
+                      settings.language === 'fa'
+                        ? 'قواعد پروفایل آماده بارگذاری شد؛ پس از ویرایش ذخیره کنید.'
+                        : 'Preset loaded into editor; save to override with custom profile.',
+                  });
+                }}
+              >
+                {settings.language === 'fa' ? 'کپی و سفارشی‌سازی' : 'Customize preset'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </details>
       <div className="button-row">
         <button
           onClick={() =>

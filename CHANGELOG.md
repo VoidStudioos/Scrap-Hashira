@@ -1,3 +1,9 @@
+# 0.3.3 — 2026-12-06
+
+- Add Open Shadow DOM & Same-Origin `<iframe>` extraction across generic repetition detection, semantic selectors, table extraction, and full-page text (`src/engines/detection/dom.ts`).
+- Expose Built-in Iranian Site Presets in Smart Learning with 1-click **Customize preset** duplication so users can tailor or override built-in selectors easily.
+- Add GitHub Actions CI workflow (`.github/workflows/ci.yml`) and update `docs/TEST_RESULTS.md`, `INSTALLATION.md`, and `docs/LIMITATIONS.md` for verified Windows native MV3 acceptance.
+
 # 0.3.2 — 2026-12-06
 
 - Add AI Smart Categorization & Summarization (`local` offline Persian/English analyzer + optional BYOK Gemini/OpenAI-compatible providers) with interactive preview filters and `AI_Summary` Excel sheet.

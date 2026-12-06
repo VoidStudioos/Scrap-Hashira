@@ -342,7 +342,11 @@ declare global {
       sender: { id: string },
       respond: (value: {
         ok: boolean;
-        data?: { records: unknown[]; html?: string };
+        data?: {
+      records: unknown[];
+      tables?: { caption: string; rows: string[][] }[];
+      html?: string;
+    };
         error?: string;
       }) => void,
     ) => unknown;
@@ -529,4 +533,56 @@ test('bundled content engine handles virtual container scrolling and numbered SP
   expect(result.ok).toBe(true);
   const names = (result.data?.records as { fields: { name: string } }[]).map((r) => r.fields.name);
   expect(names).toEqual(expect.arrayContaining(['Item 1', 'Item 2', 'Item 3', 'Item 4', 'Item 5']));
+});
+
+test('bundled content engine extracts records and tables from open Shadow DOM and same-origin iframes', async ({
+  page,
+}) => {
+  const frameHtml = `<!doctype html><html><body><table class="frame-epc"><caption>Frame Catalog</caption><thead><tr><th>Code</th><th>Part</th></tr></thead><tbody><tr><td>FR99</td><td>Same-origin iframe part</td></tr></tbody></table></body></html>`;
+  const mainHtml = `<!doctype html><html><body><main><div id="shadow-host"></div><iframe id="subframe" src="/frame-sub"></iframe></main><script>const h=document.getElementById('shadow-host').attachShadow({mode:'open'});h.innerHTML='<div class="s-cards"><article class="s-card"><a href="/x/1"><h2>Shadow Part A</h2></a><span class="price">450000</span></article><article class="s-card"><a href="/x/2"><h2>Shadow Part B</h2></a><span class="price">550000</span></article></div>';</script></body></html>`;
+  await page.route(origin + '/frame-sub', (r) =>
+    r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: frameHtml }),
+  );
+  await page.route(origin + '/shadow-frame', (r) =>
+    r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: mainHtml }),
+  );
+  await page.goto(origin + '/shadow-frame');
+  await page.waitForTimeout(150);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      chrome: {
+        runtime: {
+          id: 'content-qa',
+          onMessage: {
+            addListener: (handler: typeof window.__contentHandler) => {
+              window.__contentHandler = handler;
+            },
+          },
+          sendMessage: async () => ({ ok: true }),
+        },
+      },
+    });
+  });
+  await page.addScriptTag({ url: origin + '/extension/content.js' });
+  const result = await page.evaluate(
+    () =>
+      new Promise<{
+        ok: boolean;
+        data?: { records: unknown[]; tables?: { caption: string; rows: string[][] }[] };
+      }>((resolve) =>
+        window.__contentHandler(
+          { target: 'content', op: 'DETECT', requestId: 'shadow-iframe' },
+          { id: 'content-qa' },
+          resolve,
+        ),
+      ),
+  );
+  expect(result.ok).toBe(true);
+  const names = (result.data?.records as { fields: { name: string } }[]).map((r) => r.fields.name);
+  expect(names).toEqual(expect.arrayContaining(['Shadow Part A', 'Shadow Part B']));
+  expect(
+    result.data?.tables?.some(
+      (t) => t.caption === 'Frame Catalog' && t.rows[0]?.[0] === 'FR99',
+    ),
+  ).toBe(true);
 });

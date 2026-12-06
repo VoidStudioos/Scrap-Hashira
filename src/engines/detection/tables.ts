@@ -1,8 +1,17 @@
 import type { TableData } from '../../types';
 import { normalizeText } from '../normalization';
 import { hashText } from '../../utils/core';
+import { collectRoots, queryAllDeep } from './dom';
 export function extractTables(document: Document, url: string): TableData[] {
-  return [...document.querySelectorAll('table')].slice(0, 100).map((table, index) => {
+  const origin = (() => {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return undefined;
+    }
+  })();
+  const roots = collectRoots(document, origin);
+  return queryAllDeep<HTMLTableElement>(roots, 'table', 100).map((table, index) => {
     const grid: string[][] = [];
     const rows = [...table.querySelectorAll('tr')]
       .filter((row) => row.closest('table') === table)

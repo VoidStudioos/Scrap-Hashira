@@ -216,4 +216,34 @@ describe('Learning and visual corrections', () => {
     expect(fullPageDetect.records[0]?.fields.content).toContain('تخلیه واسکازین');
     expect(Number(fullPageDetect.records[0]?.fields.word_count)).toBeGreaterThan(10);
   });
+
+  it('extracts repeated cards and tables inside open Shadow DOM', () => {
+    document.body.innerHTML = '<main><div id="host"></div></main>';
+    const host = document.getElementById('host')!;
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <section class="shadow-list">
+        <div class="shadow-item"><a href="/s/1"><h3>قطعه شدو ۱</h3></a><span class="price">۱۲۰٬۰۰۰ تومان</span></div>
+        <div class="shadow-item"><a href="/s/2"><h3>قطعه شدو ۲</h3></a><span class="price">۲۴۰٬۰۰۰ تومان</span></div>
+      </section>
+    `;
+
+    const d = detect(document, 'https://shadow.test/catalog');
+    expect(d.records.some((r) => r.fields.name === 'قطعه شدو ۱')).toBe(true);
+    expect(d.records.some((r) => r.fields.price === 240000)).toBe(true);
+    expect(d.text).toContain('قطعه شدو ۱');
+
+    const tableHost = document.createElement('div');
+    document.body.appendChild(tableHost);
+    const shadow2 = tableHost.attachShadow({ mode: 'open' });
+    shadow2.innerHTML = `
+      <table>
+        <caption>جدول شدو</caption>
+        <thead><tr><th>کد</th><th>شرح</th></tr></thead>
+        <tbody><tr><td>SH10</td><td>لنت شدو</td></tr></tbody>
+      </table>
+    `;
+    const d2 = detect(document, 'https://shadow.test/catalog');
+    expect(d2.tables.some((t) => t.caption === 'جدول شدو' && t.rows[0]?.[0] === 'SH10')).toBe(true);
+  });
 });

@@ -1,5 +1,5 @@
 {
-  "version": "0.3.2",
+  "version": "0.3.3",
   "files": [
     {
       "path": "THIRD_PARTY_NOTICES.txt",
@@ -53,8 +53,8 @@
     },
     {
       "path": "content.js",
-      "bytes": 61131,
-      "sha256": "c8b61e0c59b56f482542f7460131f65a6a50ed0424cd2fcfd15400a7e408ea63"
+      "bytes": 62370,
+      "sha256": "a8ac417872f8d8f08213d1bb8fe984e0d43bd7cf7e0e1283376d10b58bd34097"
     },
     {
       "path": "icons/128.png",
@@ -74,7 +74,7 @@
     {
       "path": "manifest.json",
       "bytes": 943,
-      "sha256": "541b7ce8b10b18db0ba6845d05a96cdf4465bac147ed752705fe521ff02cab04"
+      "sha256": "a0591ff0f155d630f7175c822fc40a8ec7a5d3473117745a75f4d8727cad7588"
     },
     {
       "path": "offscreen.html",
@@ -103,8 +103,8 @@
     },
     {
       "path": "sidepanel.js",
-      "bytes": 364388,
-      "sha256": "15ab21e269e3fdc4cf6adb6b33b6612f282caed2faa24cb8ce7a0126fe361493"
+      "bytes": 368918,
+      "sha256": "0fa4bb648ef299786acf0155d8816069e687a37b255fc99899ae6baf21ca83ba"
     }
   ]
 }

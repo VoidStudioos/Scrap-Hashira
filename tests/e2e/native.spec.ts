@@ -47,7 +47,7 @@ test.describe.serial('Native MV3 installation and Chrome API acceptance', () => 
   });
   test('production manifest installs with no required host permissions', async () => {
     const ping = await message<{ version: string }>('PING');
-    expect(ping.version).toBe('0.3.2');
+    expect(ping.version).toBe('0.3.3');
     expect(await panel.evaluate(() => chrome.runtime.getManifest().host_permissions || [])).toEqual(
       [],
     );
