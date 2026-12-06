@@ -1,3 +1,11 @@
+# 0.3.2 — 2026-12-06
+
+- Add AI Smart Categorization & Summarization (`local` offline Persian/English analyzer + optional BYOK Gemini/OpenAI-compatible providers) with interactive preview filters and `AI_Summary` Excel sheet.
+- Add direct SQL (`.sql`) schema + batched `INSERT` exporter and Google Sheets integration (one-click formula-safe TSV copy, Apps Script Web App dispatch, and direct Google Sheets API v4 append).
+- Add scoped `declarativeNetRequestWithHostAccess` network header customization (`User-Agent`, `Referer`, `Accept-Language`, custom headers) strictly limited to user-approved origins, plus safe Fetch header wiring across API, pagination, and webhook calls.
+- Upgrade virtual scroll (`findScrollContainer` + stale-bottom stop), multi-page `autoPages` (in-place same-origin HTML fetch + numbered pagination + SPA stop guard), Persian anti-word-fusing normalization, and Telegram / Bale bot completion notifications.
+- Fix Windows backslash ZIP entry paths in `scripts/package.mjs`, `loadSettings()` field persistence, user profile precedence over presets, explicit `candidateId` override, and Preview export cleanup.
+
 # 0.3.1 — 2026-11-14
 
 - Add portable fail-fast release command, Node/npm constraints and Persian deployment guide.

@@ -1,13 +1,42 @@
 import { hashText } from '../../utils/core';
 
-export const normalizeText = (value: string) =>
-  value
-    .replace(/ي/g, 'ی')
+export function decodeHtmlEntities(value: string): string {
+  if (!value || !value.includes('&')) return value;
+  return value
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&zwnj;/gi, '\u200c')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&laquo;/gi, '«')
+    .replace(/&raquo;/gi, '»')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&#(\d+);/g, (_m, d) => {
+      const code = Number(d);
+      return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
+export const normalizeText = (value: string, preserveLines = false) => {
+  const base = decodeHtmlEntities(value)
+    .replace(/[يی]/g, 'ی')
     .replace(/ك/g, 'ک')
     .replace(/[\u064b-\u065f\u0670]/g, '')
     .replace(/[\u200B\u200D\u200E\u200F\uFEFF]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/\u200c{2,}/g, '\u200c')
+    .replace(/\s\u200c|\u200c\s/g, ' ');
+  if (preserveLines) {
+    return base
+      .split(/\r?\n/)
+      .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+  return base.replace(/\s+/g, ' ').trim();
+};
 
 export function latinDigits(value: string) {
   return value.replace(/[۰-۹٠-٩]/g, (c) => String(c.charCodeAt(0) - (c >= '۰' ? 1776 : 1632)));
@@ -193,7 +222,10 @@ export function normalizeFields(raw: Record<string, unknown>) {
       result[key] = value;
       continue;
     }
-    const text = normalizeText(value);
+    const multiline = /^(description|desc|توضیحات|شرح|شرح قطعه|شرح کالا|content|متن|body|text)$/i.test(
+      key,
+    );
+    const text = normalizeText(value, multiline);
     if (/^(price|قیمت|مبلغ|هزینه)$/i.test(key)) {
       const details = parsePriceDetails(text);
       result[key] = details.amount ?? text;

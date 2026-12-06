@@ -1,7 +1,8 @@
 import { useUI } from '../sidepanel/store';
 import { messages } from '../localization';
 import { csv } from '../exports/format';
-import { safeFilename } from '../security/policy';
+import { sqlExport } from '../exports/sql';
+import { downloadBlob } from '../utils/download';
 import type { TableData } from '../types';
 
 export function Tables() {
@@ -14,9 +15,7 @@ export function Tables() {
     );
     const content = csv(rows);
     const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const filename = safeFilename(`${table.caption || 'table'}.csv`);
-    void chrome.downloads.download({ url, filename, saveAs: true });
+    void downloadBlob(blob, `${table.caption || 'table'}.csv`);
   };
 
   const exportJson = (table: TableData) => {
@@ -25,9 +24,16 @@ export function Tables() {
     );
     const content = JSON.stringify(rows, null, 2);
     const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const filename = safeFilename(`${table.caption || 'table'}.json`);
-    void chrome.downloads.download({ url, filename, saveAs: true });
+    void downloadBlob(blob, `${table.caption || 'table'}.json`);
+  };
+
+  const exportSql = (table: TableData) => {
+    const rows = table.rows.map((row) =>
+      Object.fromEntries(table.headers.map((h, i) => [h, row[i] || ''])),
+    );
+    const content = sqlExport(rows, { tableName: table.caption || 'table' });
+    const blob = new Blob([content], { type: 'application/sql;charset=utf-8' });
+    void downloadBlob(blob, `${table.caption || 'table'}.sql`);
   };
 
   return (
@@ -49,6 +55,9 @@ export function Tables() {
               </button>
               <button onClick={() => exportJson(table)} title="Export table as JSON">
                 JSON
+              </button>
+              <button onClick={() => exportSql(table)} title="Export table as SQL">
+                SQL
               </button>
             </div>
           </div>

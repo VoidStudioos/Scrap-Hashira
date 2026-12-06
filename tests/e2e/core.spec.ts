@@ -411,3 +411,122 @@ test('bundled content engine applies bounded Load More, Full Capture and abort m
   expect(aborted.ok).toBe(false);
   expect(aborted.error).toContain('cancelled');
 });
+
+test('bundled content engine auto-paginates across multi-page links without destroying the page context', async ({
+  page,
+}) => {
+  await page.goto(origin + '/custom?page=1');
+  await expect(page.locator('.unit')).toHaveCount(25);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      chrome: {
+        runtime: {
+          id: 'content-qa',
+          onMessage: {
+            addListener: (handler: typeof window.__contentHandler) => {
+              window.__contentHandler = handler;
+            },
+          },
+          sendMessage: async () => ({ ok: true }),
+        },
+      },
+    });
+  });
+  await page.addScriptTag({ url: origin + '/extension/content.js' });
+  const result = await page.evaluate(
+    () =>
+      new Promise<{ ok: boolean; data?: { records: unknown[] }; error?: string }>((resolve) =>
+        window.__contentHandler(
+          {
+            target: 'content',
+            op: 'DETECT',
+            requestId: 'multi-page',
+            autoPages: 3,
+            customHeaders: 'Accept-Language: fa-IR\nUser-Agent: BlockedBrowserHeader',
+          },
+          { id: 'content-qa' },
+          resolve,
+        ),
+      ),
+  );
+  expect(result.ok).toBe(true);
+  expect(result.data?.records).toHaveLength(75);
+});
+
+test('bundled content engine handles virtual container scrolling and numbered SPA pagination cleanly', async ({
+  page,
+}) => {
+  const html = `
+    <!doctype html>
+    <html>
+      <body>
+        <main>
+          <div id="scroller" style="height:220px;overflow-y:auto;">
+            <div id="items" style="height:1000px">
+              <article class="v-item"><a href="/p/1"><h2>Item 1</h2></a><span class="price">1000</span></article>
+              <article class="v-item"><a href="/p/2"><h2>Item 2</h2></a><span class="price">2000</span></article>
+            </div>
+          </div>
+          <nav class="pagination" aria-label="page navigation">
+            <span class="active">1</span>
+            <button id="page2">2</button>
+          </nav>
+        </main>
+        <script>
+          const scroller = document.getElementById('scroller');
+          let scrolledAdded = false;
+          scroller.addEventListener('scroll', () => {
+            if (!scrolledAdded && scroller.scrollTop > 50) {
+              scrolledAdded = true;
+              const items = document.getElementById('items');
+              items.innerHTML = '<article class="v-item"><a href="/p/3"><h2>Item 3</h2></a><span class="price">3000</span></article><article class="v-item"><a href="/p/4"><h2>Item 4</h2></a><span class="price">4000</span></article>';
+            }
+          });
+          document.getElementById('page2').addEventListener('click', () => {
+            document.querySelector('.pagination').innerHTML = '<span class="active">2</span>';
+            document.getElementById('items').innerHTML += '<article class="v-item"><a href="/p/5"><h2>Item 5</h2></a><span class="price">5000</span></article>';
+          });
+        </script>
+      </body>
+    </html>
+  `;
+  await page.route(origin + '/virtual-spa', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+  });
+  await page.goto(origin + '/virtual-spa');
+  await page.evaluate(() => {
+    Object.assign(window, {
+      chrome: {
+        runtime: {
+          id: 'content-qa',
+          onMessage: {
+            addListener: (handler: typeof window.__contentHandler) => {
+              window.__contentHandler = handler;
+            },
+          },
+          sendMessage: async () => ({ ok: true }),
+        },
+      },
+    });
+  });
+  await page.addScriptTag({ url: origin + '/extension/content.js' });
+  const result = await page.evaluate(
+    () =>
+      new Promise<{ ok: boolean; data?: { records: unknown[] } }>((resolve) =>
+        window.__contentHandler(
+          {
+            target: 'content',
+            op: 'DETECT',
+            requestId: 'virtual-spa',
+            scrollSteps: 4,
+            autoPages: 3,
+          },
+          { id: 'content-qa' },
+          resolve,
+        ),
+      ),
+  );
+  expect(result.ok).toBe(true);
+  const names = (result.data?.records as { fields: { name: string } }[]).map((r) => r.fields.name);
+  expect(names).toEqual(expect.arrayContaining(['Item 1', 'Item 2', 'Item 3', 'Item 4', 'Item 5']));
+});

@@ -2,6 +2,7 @@ import type { Detection, Job, Response } from '../types';
 import { db } from '../storage/db';
 import { errorText } from '../utils/core';
 import { originPattern } from '../security/policy';
+import { syncDynamicHeaderRules } from './headers';
 export async function hasOrigin(origin: string) {
   return chrome.permissions.contains({ origins: [originPattern(origin)] });
 }
@@ -35,10 +36,47 @@ export function sendContentCommand<T>(
 }
 export async function analyze(
   tabId: number,
-  options: Partial<Job['config']> = {},
+  options: Partial<Job['config']> & { userAgent?: string; customHeaders?: string } = {},
 ): Promise<Detection> {
+  await syncDynamicHeaderRules();
+  let effectiveUserAgent = options.userAgent;
+  let effectiveHeaders = options.customHeaders;
+  try {
+    if ((!effectiveUserAgent || !effectiveHeaders) && chrome.storage?.local) {
+      const saved = (await chrome.storage.local.get('settings')) as {
+        settings?: { userAgent?: string; customHeaders?: string };
+      };
+      if (!effectiveUserAgent) effectiveUserAgent = saved?.settings?.userAgent;
+      if (!effectiveHeaders) effectiveHeaders = saved?.settings?.customHeaders;
+    }
+  } catch {
+    /* ignore in unit tests */
+  }
+  if (effectiveUserAgent) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        func: (ua: string) => {
+          try {
+            Object.defineProperty(navigator, 'userAgent', { get: () => ua, configurable: true });
+          } catch {
+            /* ignore */
+          }
+        },
+        args: [effectiveUserAgent],
+      });
+    } catch {
+      /* MAIN world scripting optional */
+    }
+  }
   await inject(tabId);
   const profiles = await db.profiles.toArray();
+  const baseTimeout = Math.max(3000, Math.min(25000, options.timeoutMs || 20000));
+  const extraMs =
+    (Number(options.scrollSteps) || 0) * 550 +
+    (Number(options.loadMoreClicks) || 0) * 1000 +
+    Math.max(0, (Number(options.autoPages) || 1) - 1) * 2000;
   const result = await sendContentCommand<Response<Detection>>(
     tabId,
     {
@@ -46,8 +84,10 @@ export async function analyze(
       op: 'DETECT',
       profiles,
       ...options,
+      userAgent: effectiveUserAgent,
+      customHeaders: effectiveHeaders,
     },
-    Math.max(3000, Math.min(25000, options.timeoutMs || 20000)),
+    Math.min(90000, baseTimeout + extraMs),
   );
   if (!result?.ok)
     throw new Error(result && !result.ok ? result.error : 'No response from this page');

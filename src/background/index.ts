@@ -9,16 +9,23 @@ import { canonical, validateConfig, inScope } from '../security/policy';
 import { uid, hashText, errorText } from '../utils/core';
 import type { Job, SelectedElement } from '../types';
 import { validateProfile } from '../engines/learning';
+import { syncDynamicHeaderRules } from './headers';
 async function arm() {
   if (!(await chrome.alarms.get('hashira-tick')))
     await chrome.alarms.create('hashira-tick', { periodInMinutes: 0.5 });
 }
 chrome.runtime.onInstalled.addListener(() => {
   void arm();
+  void syncDynamicHeaderRules();
 });
 chrome.runtime.onStartup.addListener(() => {
-  void recover('browser-restart', true).then(arm).then(pump);
+  void recover('browser-restart', true).then(arm).then(syncDynamicHeaderRules).then(pump);
 });
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && changes.settings) void syncDynamicHeaderRules();
+});
+chrome.permissions?.onAdded?.addListener(() => void syncDynamicHeaderRules());
+chrome.permissions?.onRemoved?.addListener(() => void syncDynamicHeaderRules());
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'hashira-tick') void pump();
 });
@@ -46,7 +53,11 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       case 'PING':
         return { version: chrome.runtime.getManifest().version };
       case 'DETECT':
+        await syncDynamicHeaderRules();
         return analyze(Number(msg.tabId), msg.options || {});
+      case 'SYNC_HEADERS':
+        await syncDynamicHeaderRules();
+        return true;
       case 'SELECT':
         await inject(Number(msg.tabId));
         await chrome.tabs.sendMessage(Number(msg.tabId), {

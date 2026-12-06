@@ -11,12 +11,13 @@
 | `sidePanel` | Show the extraction workspace next to the user's page                      |
 | `alarms`    | Durable periodic scheduling across MV3 worker termination                  |
 | `offscreen` | Decode stored image bytes and hold local Blob URLs without an open UI      |
+| `declarativeNetRequestWithHostAccess` | Apply user-configured request headers (e.g., User-Agent/Accept-Language) strictly on user-approved origins |
 
 There are no required host permissions. `http://*/*` and `https://*/*` are optional manifest declarations so an unfamiliar site can be supported. Runtime prompts request the exact chosen site's origin. No `cookies`, `webRequest`, `debugger`, `history` or `unlimitedStorage` permission is requested. The Tabs API is used without the broad `tabs` permission; granted hosts/activeTab expose the necessary site tab metadata.
 
 ## Boundaries
 
-- No telemetry, cloud backend, credential storage, automatic login, password form submission, CAPTCHA solving, stealth fingerprinting or proxy/IP rotation.
+- No telemetry, cloud backend, credential storage, automatic login, password form submission, CAPTCHA solving, proxy/IP rotation or cookie injection via header rules.
 - Extension commands accept messages only from the same extension. Content-script senders may submit a selection for their own URL; privileged commands require extension-page senders.
 - Discovery defaults to an exact origin and bounded queues. Destructive-looking logout/delete/checkout routes are excluded. API paths must be explicit same-origin GET paths. Cross-origin resource approvals are stored per job and must also be granted in Chrome.
 - Authentication/access walls pause the page queue; permanent HTTP errors do not retry forever. 429 responses persist cooldowns; downloads use Retry-After and reduce effective concurrency.

@@ -62,11 +62,32 @@ export async function command<T = unknown>(
 export async function loadSettings() {
   const saved = await chrome.storage.local.get('settings');
   if (saved.settings) {
-    const candidate = saved.settings as Settings;
+    const candidate = saved.settings as Partial<Settings>;
+    const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
     const settings: Settings = {
       language: candidate.language === 'fa' ? 'fa' : 'en',
       theme: candidate.theme === 'light' ? 'light' : 'dark',
       config: validateConfig(candidate.config || {}),
+      webhookUrl: str(candidate.webhookUrl),
+      userAgent: str(candidate.userAgent),
+      customHeaders: str(candidate.customHeaders),
+      aiProvider:
+        candidate.aiProvider === 'gemini' || candidate.aiProvider === 'openai'
+          ? candidate.aiProvider
+          : 'local',
+      aiApiKey: str(candidate.aiApiKey),
+      aiEndpoint: str(candidate.aiEndpoint),
+      aiModel: str(candidate.aiModel),
+      googleSheetsWebhookUrl: str(candidate.googleSheetsWebhookUrl),
+      googleSheetsId: str(candidate.googleSheetsId),
+      googleSheetsRange: str(candidate.googleSheetsRange),
+      googleSheetsToken: str(candidate.googleSheetsToken),
+      notifyChannel:
+        candidate.notifyChannel === 'telegram' || candidate.notifyChannel === 'bale'
+          ? candidate.notifyChannel
+          : 'none',
+      notifyBotToken: str(candidate.notifyBotToken),
+      notifyChatId: str(candidate.notifyChatId),
     };
     useUI.setState({
       settings: { ...settings, config: { ...DEFAULT_CONFIG, ...settings.config } },

@@ -9,8 +9,8 @@ export const BUILTIN_PRESETS: Profile[] = [
     pageType: 'list',
     record: { css: 'article:has(a[href*="/product/dkp-"]), [data-cro="product-card"]' },
     fields: {
-      name: { css: 'h3, [class*="title"]', transform: 'text' },
-      price: { css: '[data-cro="product-price"], [class*="price"]', transform: 'price' },
+      name: { css: 'h2, h3, [class*="title"], [class*="name"]', transform: 'text' },
+      price: { css: '[data-cro="product-price"], [data-testid="price-final"], [class*="price"]', transform: 'price' },
       product_code: { css: 'a[href*="/product/dkp-"]', attribute: 'href', transform: 'code' },
     },
     pagination: { css: 'a[rel="next"], [class*="pagination"] a:last-child', attribute: 'href' },
@@ -26,7 +26,7 @@ export const BUILTIN_PRESETS: Profile[] = [
     origin: 'https://torob.com',
     patterns: ['https://torob.com/*'],
     pageType: 'list',
-    record: { css: '[class*="ProductCard_card"], a[href*="/p/"]' },
+    record: { css: '[class*="ProductCard_card"], a[href*="/p/"]:has([class*="price"])' },
     fields: {
       name: { css: 'h2, h3, [class*="name"]', transform: 'text' },
       price: { css: '[class*="price"]', transform: 'price' },
@@ -66,7 +66,7 @@ export const BUILTIN_PRESETS: Profile[] = [
     origin: 'https://divar.ir',
     patterns: ['https://divar.ir/*'],
     pageType: 'list',
-    record: { css: 'article.kt-post-card, [class*="post-card"]' },
+    record: { css: 'article.kt-post-card, [class*="post-card"]:not([class*="__"]):not([class*="title"]):not([class*="desc"])' },
     fields: {
       name: { css: 'h2.kt-post-card__title, [class*="title"]', transform: 'text' },
       price: { css: '.kt-post-card__description, [class*="description"]', transform: 'text' },
@@ -83,7 +83,7 @@ export const BUILTIN_PRESETS: Profile[] = [
     origin: 'https://emalls.ir',
     patterns: ['https://emalls.ir/*'],
     pageType: 'list',
-    record: { css: '.show-item, [class*="item-prd"]' },
+    record: { css: '.show-item, [class*="item-prd"]:not([class*="__"])' },
     fields: {
       name: { css: 'h2, h3, a[title]', transform: 'text' },
       price: { css: '.prd-price, [class*="price"]', transform: 'price' },
@@ -101,9 +101,9 @@ export const BUILTIN_PRESETS: Profile[] = [
     origin: 'https://basalam.com',
     patterns: ['https://basalam.com/*'],
     pageType: 'list',
-    record: { css: '[data-element="product-card"], [class*="product-card"]' },
+    record: { css: '[data-element="product-card"], [class*="product-card"]:not([class*="__"]):not([class*="title"]):not([class*="price"])' },
     fields: {
-      name: { css: '[class*="title"]', transform: 'text' },
+      name: { css: 'h2, h3, [class*="title"], [class*="name"]', transform: 'text' },
       price: { css: '[class*="price"]', transform: 'price' },
     },
     successes: 10,
@@ -118,9 +118,9 @@ export const BUILTIN_PRESETS: Profile[] = [
     origin: 'https://www.sheypoor.com',
     patterns: ['https://www.sheypoor.com/*'],
     pageType: 'list',
-    record: { css: 'article.serp-item, [class*="listing-item"]' },
+    record: { css: 'article.serp-item, [class*="listing-item"]:not([class*="__"])' },
     fields: {
-      name: { css: 'h2, [class*="title"]', transform: 'text' },
+      name: { css: 'h2, h3, [class*="title"]', transform: 'text' },
       price: { css: 'strong.price, [class*="price"]', transform: 'text' },
     },
     pagination: { css: 'a[rel="next"], a.next', attribute: 'href' },

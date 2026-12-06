@@ -22,6 +22,50 @@ function readStructured(document: Document, selector: string) {
   }
   return out;
 }
+function spacedElementText(el: Element, multiline = false): string {
+  const blockTags = new Set([
+    'DIV',
+    'P',
+    'LI',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'TR',
+    'SECTION',
+    'ARTICLE',
+    'HEADER',
+    'FOOTER',
+    'BR',
+    'HR',
+    'DT',
+    'DD',
+  ]);
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === 3) {
+      const val = node.nodeValue || '';
+      if (val.trim()) parts.push(val);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = (node as Element).tagName;
+    if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tag)) return;
+    if (tag === 'BR') {
+      parts.push(multiline ? '\n' : ' ');
+      return;
+    }
+    const isBlock = blockTags.has(tag);
+    if (isBlock) parts.push(multiline ? '\n' : ' ');
+    for (const child of [...node.childNodes]) walk(child);
+    if (isBlock) parts.push(multiline ? '\n' : ' ');
+  };
+  walk(el);
+  return normalizeText(parts.join(' '), multiline);
+}
+
 function cleanCardName(rawText: string, excludes: (string | undefined | null)[]): string {
   let text = normalizeText(rawText);
   for (const ex of excludes) {
@@ -208,7 +252,7 @@ function cardRecord(el: Element, url: string, group: string, confidence: number)
     );
     const carEl = el.querySelector('[class*="car-model"],[class*="vehicle"],[class*="khodro"]');
 
-    let titleText = title?.textContent?.trim();
+    let titleText = title ? spacedElementText(title) : '';
     if (
       !titleText &&
       link &&
@@ -216,7 +260,7 @@ function cardRecord(el: Element, url: string, group: string, confidence: number)
       link.textContent.trim().length <= 120 &&
       link.textContent.trim() !== el.textContent?.trim()
     ) {
-      titleText = link.textContent.trim();
+      titleText = spacedElementText(link);
     }
     if (!titleText) {
       titleText =
@@ -227,7 +271,7 @@ function cardRecord(el: Element, url: string, group: string, confidence: number)
         '';
     }
     if (!titleText && el.textContent) {
-      titleText = cleanCardName(el.textContent, [
+      titleText = cleanCardName(spacedElementText(el), [
         price?.textContent,
         code?.textContent,
         brandEl?.textContent,
@@ -437,14 +481,11 @@ export function detect(
     }
     node = walker.nextNode();
   }
-  const rawText = document.body?.innerText || document.body?.textContent || '';
-  const text = rawText
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\r\n|\r/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const rawText =
+    document.body?.innerText ||
+    (document.body ? spacedElementText(document.body, true) : '');
+  const text = normalizeText(rawText, true);
 
-  candidates.sort((a, b) => b.confidence - a.confidence || b.count - a.count);
   const tables = extractTables(document, url);
   for (const table of tables) {
     if (table.rows.length >= 1) {
@@ -474,6 +515,7 @@ export function detect(
       });
     }
   }
+  candidates.sort((a, b) => b.confidence - a.confidence || b.count - a.count);
 
   const selected = candidates.find((c) => c.id === options.candidateId) || candidates[0];
   const selectedGroups = options.candidateIds?.length
@@ -610,12 +652,19 @@ export function detect(
   let profileId: string | undefined, profileValid: boolean | undefined;
   const profileResults: { id: string; valid: boolean; count: number }[] = [];
   const profiles = matchingProfiles(options.profiles || [], url);
-  const chosenProfiles = options.profileIds?.length
-    ? profiles.filter((p) => options.profileIds!.includes(p.id))
-    : [
-        profiles.find((p) => p.id === options.profileId) ||
-          (!options.profileId ? profiles[0] : undefined),
-      ].filter((p): p is Profile => !!p);
+  const explicitCandidateOverride = Boolean(
+    (options.candidateId || options.candidateIds?.length) &&
+      !options.profileId &&
+      !options.profileIds?.length,
+  );
+  const chosenProfiles = explicitCandidateOverride
+    ? []
+    : options.profileIds?.length
+      ? profiles.filter((p) => options.profileIds!.includes(p.id))
+      : [
+          profiles.find((p) => p.id === options.profileId) ||
+            (!options.profileId ? profiles[0] : undefined),
+        ].filter((p): p is Profile => !!p);
   const learned: ExtractedRecord[] = [];
   for (const current of chosenProfiles) {
     try {

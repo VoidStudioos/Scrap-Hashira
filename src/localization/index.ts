@@ -57,7 +57,7 @@ export const messages = {
     imageHelp:
       'All discovered images are included, including uncertain images, up to your configured limit. Cross-site image hosts need separate permission.',
     limit: 'Preview shows the first 50 records; all detected records can be saved.',
-    build: 'Version 0.2.2 · Local preview release',
+    build: 'Version 0.3.2 · Local release',
     emptyLogs: 'No diagnostics recorded.',
     scopeHelp:
       'Only this origin is crawled. Each new page is subject to your limits, URL filters and robots.txt.',
@@ -132,7 +132,7 @@ export const messages = {
     imageHelp:
       'تمام تصاویر کشف‌شده، حتی موارد نامطمئن، تا سقف تنظیم‌شده وارد صف می‌شوند. میزبان تصاویر خارج از سایت به اجازه جداگانه نیاز دارد.',
     limit: '۵۰ رکورد نخست در پیش‌نمایش دیده می‌شود؛ همه رکوردهای تشخیص‌داده‌شده قابل ذخیره‌اند.',
-    build: 'نسخه ۰٫۲٫۲ · انتشار آزمایشی محلی',
+    build: 'نسخه ۰٫۳٫۲ · انتشار محلی',
     emptyLogs: 'گزارشی ثبت نشده است.',
     scopeHelp:
       'خزش فقط در همین مبدأ انجام می‌شود و محدودیت‌ها، فیلتر URL و robots.txt اعمال می‌شوند.',

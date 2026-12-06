@@ -1,4 +1,4 @@
-# راهنمای انتقال و نصب — Hashira Scraper 0.3.1
+# راهنمای انتقال و نصب — Hashira Scraper 0.3.2
 
 این پروژه افزونه Chrome است؛ برای استفاده به VPS، دیتابیس سرور، دامنه یا بک‌اند نیاز ندارد. انتقال به سیستم دیگر یعنی نصب افزونه در Chrome دسکتاپ آن سیستم. انتشار در فروشگاه یا تبدیل به سرویس سروری در این بسته انجام نشده است.
 
@@ -7,7 +7,7 @@
 1. فایل Chrome.zip را استخراج کنید.
 2. پوشه hashira-scraper-chrome را در مسیر دائمی نگه دارید.
 3. chrome://extensions را باز کنید، Developer mode را روشن کنید و با Load unpacked همین پوشه را انتخاب کنید.
-4. نسخه باید 0.3.1 باشد. سایت را Refresh کنید، وارد حساب مجاز شوید و Analyze را بزنید.
+4. نسخه باید 0.3.2 باشد. سایت را Refresh کنید، وارد حساب مجاز شوید و Analyze را بزنید.
 
 برای به‌روزرسانی، ابتدا از داده‌ها خروجی ZIP بگیرید؛ فایل‌های پوشه نصب فعلی را جایگزین و Reload کنید. افزونه را حذف نکنید تا داده‌های محلی آن پاک نشوند. کار جدید بسازید تا صفحه با نسخه جدید دوباره تحلیل شود.
 
@@ -26,8 +26,8 @@ node scripts/release.mjs
 خروجی‌ها:
 
 - dist/: افزونه آماده Load unpacked
-- artifacts/Hashira_Scraper_v0.3.1_Chrome.zip: نصب آماده
-- artifacts/Hashira_Scraper_v0.3.1_Complete.zip: سورس، تست‌ها، راهنما و نسخه ساخته‌شده
+- artifacts/Hashira_Scraper_v0.3.2_Chrome.zip: نصب آماده
+- artifacts/Hashira_Scraper_v0.3.2_Complete.zip: سورس، تست‌ها، راهنما و نسخه ساخته‌شده
 - artifacts/SHA256SUMS.txt: هش فایل‌ها
 - docs/BUILD_MANIFEST.json: هش تک‌تک فایل‌های اجرایی
 

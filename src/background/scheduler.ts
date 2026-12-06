@@ -10,6 +10,8 @@ import { readBounded } from '../engines/images/verify';
 import { fetchResource, saveResource, reconcileDownloads } from './downloads';
 import { recover } from '../engines/resume';
 import { recordId, normalizeFields, completeness } from '../engines/normalization';
+import { parseCustomHeaders } from '../utils/headers';
+import { notifyJobFinished } from './notify';
 export const owner = uid();
 let pumping = false;
 let initialized = false;
@@ -343,6 +345,17 @@ export async function checkpoint(task: PageTask, job: Job, data: Detection) {
   );
 }
 async function collectApis(data: Detection, job: Job) {
+  let customHeaders: Record<string, string> = {};
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const saved = (await chrome.storage.local.get('settings')) as {
+        settings?: { customHeaders?: string };
+      };
+      customHeaders = parseCustomHeaders(saved?.settings?.customHeaders);
+    }
+  } catch {
+    /* ignore in tests without chrome.storage */
+  }
   for (const path of job.config.apiPaths) {
     const url = job.origin + path;
     if (!robotsAllows(job.robots?.text || '', url)) {
@@ -353,6 +366,7 @@ async function collectApis(data: Detection, job: Job) {
       const response = await fetch(url, {
         credentials: 'include',
         redirect: 'error',
+        headers: customHeaders,
         signal: AbortSignal.timeout(8000),
       });
       if (response.status === 429) {
@@ -630,6 +644,17 @@ export async function pump() {
           'FINISHED',
           failures ? 'Finished with failures' : 'Completed',
         );
+        const finalState = failures ? 'FAILED' : 'COMPLETED';
+        const recordCount = await db.records.where('jobId').equals(job.id).count();
+        void notifyJobFinished({
+          name: job.name,
+          startUrl: job.startUrl,
+          state: finalState,
+          pages: pages.length,
+          records: recordCount,
+          images: resources.filter((r) => r.kind === 'image' && r.state === 'COMPLETED').length,
+          failures,
+        });
       }
     }
   } catch (e) {

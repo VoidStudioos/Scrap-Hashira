@@ -12,16 +12,20 @@ import {
 } from '../normalization';
 export function matchingProfiles(profiles: Profile[], url: string) {
   const u = new URL(url);
-  const all = [...(profiles || []), ...BUILTIN_PRESETS];
+  const userIds = new Set((profiles || []).map((p) => p?.id).filter(Boolean));
+  const all = [...(profiles || []), ...BUILTIN_PRESETS.filter((p) => !userIds.has(p.id))];
+  const matches = (p: Profile) =>
+    p &&
+    p.origin === u.origin &&
+    Array.isArray(p.patterns) &&
+    p.patterns.some((pattern) => typeof pattern === 'string' && globMatch(url, pattern));
   return all
-    .filter(
-      (p) =>
-        p &&
-        p.origin === u.origin &&
-        Array.isArray(p.patterns) &&
-        p.patterns.some((pattern) => typeof pattern === 'string' && globMatch(url, pattern)),
-    )
-    .sort((a, b) => b.confidence - a.confidence || b.updatedAt - a.updatedAt);
+    .filter(matches)
+    .sort((a, b) => {
+      const aUser = userIds.has(a.id) ? 1 : 0;
+      const bUser = userIds.has(b.id) ? 1 : 0;
+      return bUser - aUser || b.confidence - a.confidence || b.updatedAt - a.updatedAt;
+    });
 }
 export function applyProfile(document: Document, url: string, profile: Profile) {
   const roots = resolveRule(document, profile.record);

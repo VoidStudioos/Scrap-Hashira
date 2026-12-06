@@ -243,3 +243,55 @@ test('editing a saved learning profile updates its identity and new profiles rem
   await page.getByRole('button', { name: 'Save profile', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.hashira.db.profiles.count())).toBe(2);
 });
+
+test('preview runs AI categorization and settings persist webhook, AI and Google Sheets fields across reload', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await optionsWorkspace(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByText('Google Sheets & Webhook Integration').click();
+  await page.getByRole('textbox', { name: 'Webhook URL', exact: true }).fill('https://hook.test/ingest');
+  await page
+    .getByRole('textbox', { name: 'Google Apps Script Web App URL', exact: true })
+    .fill('https://script.google.com/macros/s/test-id/exec');
+  await page
+    .getByRole('textbox', { name: /Custom Fetch Headers/i })
+    .fill('X-Api-Key: secret-123');
+  await page.getByText('Telegram & Bale Notifications').click();
+  await page
+    .getByRole('combobox', { name: 'Completion notification channel', exact: true })
+    .selectOption('bale');
+  await page.getByRole('textbox', { name: 'Chat ID', exact: true }).fill('@hashira_alerts');
+  await page.getByRole('button', { name: 'Save defaults', exact: true }).click();
+
+  await page.reload();
+  await page.addScriptTag({ url: origin + '/harness.js' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByText('Telegram & Bale Notifications').click();
+  await expect(
+    page.getByRole('combobox', { name: 'Completion notification channel', exact: true }),
+  ).toHaveValue('bale');
+  await expect(page.getByRole('textbox', { name: 'Chat ID', exact: true })).toHaveValue(
+    '@hashira_alerts',
+  );
+  await page.getByText('Google Sheets & Webhook Integration').click();
+  await expect(page.getByRole('textbox', { name: 'Webhook URL', exact: true })).toHaveValue(
+    'https://hook.test/ingest',
+  );
+  await expect(
+    page.getByRole('textbox', { name: 'Google Apps Script Web App URL', exact: true }),
+  ).toHaveValue('https://script.google.com/macros/s/test-id/exec');
+  await expect(page.getByRole('textbox', { name: /Custom Fetch Headers/i })).toHaveValue(
+    'X-Api-Key: secret-123',
+  );
+
+  await page.getByRole('button', { name: 'One-Click Scraper', exact: true }).click();
+  await page.getByRole('button', { name: 'Analyze current tab' }).click();
+  await expect(page.getByRole('button', { name: 'SQL (.sql)', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /AI Insights/i }).click();
+  await expect(page.locator('.ai-card')).toBeVisible();
+  await expect(page.locator('.ai-card .preset-row button').first()).toContainText('All (25)');
+  expect(errors).toEqual([]);
+});

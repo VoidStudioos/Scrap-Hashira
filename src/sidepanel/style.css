@@ -1005,3 +1005,24 @@ progress {
   padding: 8px;
   font-size: 10px;
 }
+.ai-card {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 10px 0 12px;
+}
+.ai-summary {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 4px 0 8px;
+}
+.ai-highlights {
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}

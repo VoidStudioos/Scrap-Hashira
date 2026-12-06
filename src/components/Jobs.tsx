@@ -134,7 +134,7 @@ export function JobCard({ job, exports = false }: { job: Job; exports?: boolean 
       </div>
       {(exports || showExports) && (
         <div className="export-options">
-          {(['json', 'jsonl', 'csv', 'xlsx', 'zip', 'html'] as ExportFormat[]).map((format) => (
+          {(['json', 'jsonl', 'csv', 'xlsx', 'sql', 'zip', 'html'] as ExportFormat[]).map((format) => (
             <button
               disabled={percent !== undefined}
               key={format}

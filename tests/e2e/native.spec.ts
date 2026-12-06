@@ -47,7 +47,7 @@ test.describe.serial('Native MV3 installation and Chrome API acceptance', () => 
   });
   test('production manifest installs with no required host permissions', async () => {
     const ping = await message<{ version: string }>('PING');
-    expect(ping.version).toBe('0.3.1');
+    expect(ping.version).toBe('0.3.2');
     expect(await panel.evaluate(() => chrome.runtime.getManifest().host_permissions || [])).toEqual(
       [],
     );
@@ -82,6 +82,20 @@ test.describe.serial('Native MV3 installation and Chrome API acceptance', () => 
       },
     });
     await message('STATE', { id: job.id, state: 'RUNNING' });
+    await panel.evaluate(async () => {
+      await chrome.storage.local.set({
+        settings: {
+          language: 'en',
+          theme: 'dark',
+          userAgent: 'HashiraTestUA/0.3.2',
+          customHeaders: 'Accept-Language: fa-IR',
+          config: {},
+        },
+      });
+    });
+    expect(await message<boolean>('SYNC_HEADERS')).toBe(true);
+    const dnrRules = await panel.evaluate(() => chrome.declarativeNetRequest.getDynamicRules());
+    expect(dnrRules.some((r) => r.id === 1001)).toBe(true);
     await expect
       .poll(async () => panel.locator('.job-card').first().innerText(), { timeout: 60000 })
       .toContain('Checkpoint');

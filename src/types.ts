@@ -84,6 +84,17 @@ export interface SchemaCandidate {
   confidence: number;
   fields: string[];
 }
+export type AIProvider = 'local' | 'gemini' | 'openai';
+export type NotifyChannel = 'none' | 'telegram' | 'bale';
+export interface AIAnalysisResult {
+  provider: AIProvider;
+  model?: string;
+  summary: string;
+  categories: { name: string; count: number; keywords?: string[] }[];
+  highlights: string[];
+  recordCategories: Record<string, string>;
+  generatedAt: number;
+}
 export interface Detection {
   url: string;
   title: string;
@@ -109,6 +120,7 @@ export interface Detection {
   authWall: boolean;
   next?: string;
   loadMore?: string;
+  aiAnalysis?: AIAnalysisResult;
 }
 export interface CrawlConfig {
   maxPages: number;
@@ -326,5 +338,16 @@ export interface Settings {
   webhookUrl?: string;
   userAgent?: string;
   customHeaders?: string;
+  aiProvider?: AIProvider;
+  aiApiKey?: string;
+  aiEndpoint?: string;
+  aiModel?: string;
+  googleSheetsWebhookUrl?: string;
+  googleSheetsId?: string;
+  googleSheetsRange?: string;
+  googleSheetsToken?: string;
+  notifyChannel?: NotifyChannel;
+  notifyBotToken?: string;
+  notifyChatId?: string;
 }
 export type Response<T> = { ok: true; data: T } | { ok: false; error: string };

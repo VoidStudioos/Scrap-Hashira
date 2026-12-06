@@ -6,9 +6,10 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { db } from '../storage/db';
 import { csv, flattenRecord } from './format';
+import { sqlExport } from './sql';
 import { safeCell, safeFilename } from '../security/policy';
 import { errorText } from '../utils/core';
-export type ExportFormat = 'json' | 'jsonl' | 'csv' | 'xlsx' | 'zip' | 'html';
+export type ExportFormat = 'json' | 'jsonl' | 'csv' | 'xlsx' | 'sql' | 'zip' | 'html';
 function workbook(rows: Record<string, unknown>[]) {
   const safe = rows.map((row) =>
     Object.fromEntries(
@@ -110,6 +111,10 @@ self.onmessage = async (event: MessageEvent<{ jobId: string; format: ExportForma
         [XLSX.write(workbook(rows), { type: 'array', bookType: 'xlsx' }) as ArrayBuffer],
         { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
       );
+    else if (format === 'sql')
+      blob = new Blob([sqlExport(rows, { tableName: job.name })], {
+        type: 'application/sql;charset=utf-8',
+      });
     else {
       const zip = new JSZip();
       const root = zip.folder('hashira-export')!;
@@ -157,6 +162,7 @@ self.onmessage = async (event: MessageEvent<{ jobId: string; format: ExportForma
           root.file(path, contents);
         root.file('data/products.json', JSON.stringify(records, null, 2));
         root.file('data/products.csv', csv(rows));
+        root.file('data/products.sql', sqlExport(rows, { tableName: job.name }));
         root.file(
           'data/products.xlsx',
           XLSX.write(workbook(rows), { type: 'array', bookType: 'xlsx' }) as ArrayBuffer,

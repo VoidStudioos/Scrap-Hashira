@@ -90,7 +90,11 @@ for (const file of [
   'docs/OPTION_RECHECK_FA.md',
   'docs/BUILD_MANIFEST.json',
 ])
-  chrome.file(relative(root, join(root, file)), await readFile(join(root, file)), zipOptions);
+  chrome.file(
+    relative(root, join(root, file)).replaceAll('\\', '/'),
+    await readFile(join(root, file)),
+    zipOptions,
+  );
 const chromeName = 'Hashira_Scraper_v' + version + '_Chrome.zip';
 await writeFile(
   join(artifacts, chromeName),
