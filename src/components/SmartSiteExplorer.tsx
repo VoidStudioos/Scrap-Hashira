@@ -21,10 +21,12 @@ export const SmartSiteExplorer: React.FC = () => {
   const { explorerTree, performanceConfig, setPerformanceConfig, setView, startExplorerCrawlJob } = useScraperStore();
   const [tree, setTree] = useState<DiscoveredUrlNode | null>(explorerTree);
   const [isExploring, setIsExploring] = useState<boolean>(false);
+  const [exploreError, setExploreError] = useState<string | null>(null);
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['categories', 'listings', 'details']));
 
   const handleExplore = async () => {
     setIsExploring(true);
+    setExploreError(null);
     if (typeof chrome !== 'undefined' && chrome.tabs) {
       const res = await sendTabMessage<any>('EXPLORE_SITE', {
         maxPages: performanceConfig.maxPages,
@@ -33,9 +35,10 @@ export const SmartSiteExplorer: React.FC = () => {
       setIsExploring(false);
       if (res && res.success && res.data) {
         setTree(res.data);
+      } else {
+        setExploreError(res?.error || 'امکان کاوش این تب وجود ندارد (لطفاً یک وب‌سایت عادی باز کنید).');
       }
     } else {
-      // Local fallback mock exploration
       setTimeout(() => {
         setIsExploring(false);
         const sampleTree = SiteExplorer.explorePage(document, window.location.href);
@@ -129,6 +132,13 @@ export const SmartSiteExplorer: React.FC = () => {
           <span className="text-slate-300 font-medium">Domain Locked (No external crawl)</span>
         </div>
       </div>
+
+      {/* Error Banner */}
+      {exploreError && (
+        <div className="bg-amber-950/40 border border-amber-500/50 rounded-xl p-3 text-xs text-amber-200">
+          {exploreError}
+        </div>
+      )}
 
       {/* Visual Tree */}
       {!tree ? (
