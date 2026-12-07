@@ -23,6 +23,7 @@ export const OneClickScraper: React.FC = () => {
     isScanning,
     scanError,
     activeTabUrl,
+    scrapeProgress,
     scanActiveTab,
     openDemoPage,
     startOneClickJob,
@@ -33,6 +34,7 @@ export const OneClickScraper: React.FC = () => {
   const [selectedSchemaIndex, setSelectedSchemaIndex] = useState<number>(0);
   const [autoPaginate, setAutoPaginate] = useState<boolean>(true);
   const [maxPages, setMaxPages] = useState<number>(5);
+  const [pageDelayMs, setPageDelayMs] = useState<number>(1500);
   const [clickStatus, setClickStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,12 +47,12 @@ export const OneClickScraper: React.FC = () => {
 
   const handleStart = async () => {
     if (!activeSchema) return;
+    setView('dashboard');
     await startOneClickJob(activeSchema, {
       autoPaginate,
       maxPages,
-      pageDelayMs: 1500,
+      pageDelayMs,
     });
-    setView('dashboard');
   };
 
   const handleTestClickNext = async () => {
@@ -245,6 +247,20 @@ export const OneClickScraper: React.FC = () => {
                         onChange={(e) => setMaxPages(parseInt(e.target.value, 10) || 1)}
                         disabled={!autoPaginate}
                         className="w-14 bg-slate-800 border border-slate-700 rounded px-2 py-0.5 text-center text-teal-300 font-mono disabled:opacity-40"
+                      />
+                    </div>
+
+                    <div className="flex items-center space-x-1.5 rtl:space-x-reverse">
+                      <span className="text-slate-400">مکث (ms):</span>
+                      <input
+                        type="number"
+                        min="300"
+                        max="10000"
+                        step="200"
+                        value={pageDelayMs}
+                        onChange={(e) => setPageDelayMs(parseInt(e.target.value, 10) || 1500)}
+                        disabled={!autoPaginate}
+                        className="w-16 bg-slate-800 border border-slate-700 rounded px-2 py-0.5 text-center text-teal-300 font-mono disabled:opacity-40"
                       />
                     </div>
 

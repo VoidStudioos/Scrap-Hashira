@@ -13,8 +13,10 @@ import type {
 } from '../types';
 import { StorageService, defaultPerformanceConfig } from '../storage/storageService';
 import { I18nManager } from '../localization/i18n';
-import type { CandidateSchema } from '../engines/detection/autoDetector';
-import { getActiveTab, isRestrictedUrl, ensureContentScriptReady, sendTabMessage } from '../utils/chromeTab';
+import { AutoDetector, type CandidateSchema } from '../engines/detection/autoDetector';
+import { DataNormalizer } from '../engines/normalization/dataNormalizer';
+import { ImageDiscovery } from '../engines/images/imageDiscovery';
+import { getActiveTab, isRestrictedUrl, ensureContentScriptReady, sendTabMessage, waitForTabNavigation } from '../utils/chromeTab';
 
 export type NavView =
   | 'dashboard'
@@ -48,6 +50,7 @@ export interface ScraperState {
   activeTabUrl: string;
   visualSelectorActive: boolean;
   visualSelectorData: any | null;
+  scrapeProgress: { currentPage: number; maxPages: number; statusText: string } | null;
 
   // Actions
   setView: (view: NavView) => void;
@@ -94,6 +97,7 @@ export const useScraperStore = create<ScraperState>((set, get) => ({
   activeTabUrl: '',
   visualSelectorActive: false,
   visualSelectorData: null,
+  scrapeProgress: null,
 
   setView: (view) => set({ currentView: view }),
 
@@ -252,62 +256,164 @@ export const useScraperStore = create<ScraperState>((set, get) => ({
     const startUrl = tab?.url || 'https://example.com';
     const job = await StorageService.createJob(startUrl, `Deep Detail Crawler (${pattern})`, get().performanceConfig);
 
-    set({ activeJob: job, currentView: 'jobs' });
+    set({
+      activeJob: job,
+      currentView: 'jobs',
+      scrapeProgress: { currentPage: 0, maxPages: 1, statusText: 'در حال کشف لینک‌های جزئیات در صفحه...' },
+    });
     await StorageService.updateJobState(job.id, 'RUNNING');
 
     try {
-      // First, scan page for links matching pattern
-      const detectRes = await sendTabMessage<any>('DETECT_PAGE_DATA');
-      const schemas = detectRes?.data?.schemas || [];
-      const discoveredItems = schemas[0]?.previewRecords || [];
+      // 1. Discover ALL detail page links matching pattern from active DOM
+      const linksRes = await sendTabMessage<{ title: string; url: string; thumbUrl?: string }[]>(
+        'DISCOVER_DETAIL_LINKS',
+        { pattern }
+      );
+      let links = linksRes?.success && Array.isArray(linksRes.data) ? linksRes.data : [];
 
-      const records: ExtractedRecord[] = [];
-      if (discoveredItems.length > 0) {
-        discoveredItems.forEach((item: any, idx: number) => {
-          records.push({
-            jobId: job.id,
-            recordIndex: idx,
-            sourceUrl: item.url ? (item.url.startsWith('http') ? item.url : `${startUrl}${item.url}`) : startUrl,
-            title: item.title || item.product_name || `Detail Item #${idx + 1}`,
-            data: { ...item, deepSpecsExtracted: extractSpecs, deepImagesExtracted: extractImages },
-            normalizedData: item,
-            images: item.image
-              ? [
-                  {
-                    jobId: job.id,
-                    sourceUrl: item.image,
-                    resolvedUrl: item.image,
-                    fileName: `image_${idx + 1}.jpg`,
-                    classification: 'product' as const,
-                    confidence: 0.9,
-                    status: 'discovered' as const,
-                    downloadAttempts: 0,
-                  },
-                ]
-              : [],
-            confidence: 0.92,
-            extractedAt: Date.now(),
-          });
-        });
-      } else {
-        records.push({
-          jobId: job.id,
-          recordIndex: 0,
-          sourceUrl: startUrl,
-          title: `Deep Crawl: ${new URL(startUrl).pathname}`,
-          data: { deepSpecsExtracted: extractSpecs, deepImagesExtracted: extractImages },
-          normalizedData: { path: new URL(startUrl).pathname },
-          images: [],
-          confidence: 0.85,
-          extractedAt: Date.now(),
-        });
+      // Fallback to detected schema links if DISCOVER_DETAIL_LINKS returned empty
+      if (links.length === 0) {
+        const detectRes = await sendTabMessage<any>('DETECT_PAGE_DATA');
+        const schemas = detectRes?.data?.schemas || [];
+        const preview = schemas[0]?.previewRecords || [];
+        links = preview
+          .filter((item: any) => item.url)
+          .map((item: any) => ({
+            title: item.product_name || item.title || item.url,
+            url: item.url.startsWith('http') ? item.url : new URL(item.url, startUrl).href,
+            thumbUrl: item.image || undefined,
+          }));
       }
 
-      await StorageService.addRecords(records);
-      await StorageService.updateJobState(job.id, 'COMPLETED');
+      const config = get().performanceConfig;
+      const targets = links.slice(0, config.maxPages || 50);
+      await StorageService.updateJobStats(job.id, { pagesDiscovered: targets.length });
+
+      if (targets.length === 0) {
+        // Fallback: analyze current page itself as a detail page
+        targets.push({ title: tab?.title || startUrl, url: startUrl });
+      }
+
+      const parser = new DOMParser();
+
+      for (let i = 0; i < targets.length; i++) {
+        // Check pause/cancel status
+        let liveJob = await StorageService.getJob(job.id);
+        while (liveJob?.state === 'PAUSED') {
+          await new Promise((r) => setTimeout(r, 600));
+          liveJob = await StorageService.getJob(job.id);
+        }
+        if (!liveJob || liveJob.state === 'CANCELLED') break;
+
+        const target = targets[i];
+        set({
+          scrapeProgress: {
+            currentPage: i + 1,
+            maxPages: targets.length,
+            statusText: `در حال استخراج صفحه ${i + 1} از ${targets.length}: ${target.title.slice(0, 35)}`,
+          },
+        });
+
+        try {
+          const response = await fetch(target.url);
+          if (!response.ok) {
+            await StorageService.log(job.id, 'warn', `HTTP ${response.status} fetching ${target.url}`);
+            continue;
+          }
+
+          const html = await response.text();
+          const doc = parser.parseFromString(html, 'text/html');
+
+          // Title
+          const h1Text = doc.querySelector('h1')?.textContent;
+          const cleanTitle = DataNormalizer.normalizeText(h1Text || doc.title || target.title);
+
+          // Specifications & clean multiline description
+          let specsText = '';
+          if (extractSpecs) {
+            const specContainers = doc.querySelectorAll(
+              '.tab-pane.active, #properties, [class*="product-desc"], [class*="description"], [class*="spec"], [itemprop="description"], article, main'
+            );
+            for (const c of Array.from(specContainers)) {
+              const cleaned = DataNormalizer.cleanHtmlToText(c.innerHTML);
+              if (cleaned.length > specsText.length && cleaned.length < 15000) {
+                specsText = cleaned;
+              }
+            }
+            if (!specsText) {
+              const metaDesc = doc.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+              specsText = DataNormalizer.normalizeText(metaDesc);
+            }
+          }
+
+          // Tables inside detail page
+          const tables = extractSpecs ? AutoDetector.detectTables(doc, target.url) : [];
+          if (tables.length > 0) {
+            await StorageService.addTables(tables.map((t) => ({ ...t, jobId: job.id })));
+          }
+
+          // Price / SKU
+          const priceEl = doc.querySelector('[class*="price" i], [itemprop="price"]');
+          const priceText = priceEl ? DataNormalizer.normalizeText(priceEl.textContent || '') : '';
+          const skuEl = doc.querySelector('[class*="sku" i], [itemprop="sku"], meta[name="product_id"]');
+          const skuText = skuEl
+            ? DataNormalizer.normalizeText(skuEl.getAttribute('content') || skuEl.textContent || '')
+            : '';
+
+          // Discovered images on detail page
+          let pageImages: ExtractedImage[] = [];
+          if (extractImages) {
+            pageImages = ImageDiscovery.discoverImages(doc, job.id, target.url).filter(
+              (img) => img.classification === 'product' || img.classification === 'thumbnail'
+            );
+            if (pageImages.length > 0) {
+              await StorageService.addImages(pageImages);
+            }
+          }
+
+          const rawData: Record<string, any> = {
+            title: cleanTitle,
+            url: target.url,
+            ...(skuText ? { sku: skuText } : {}),
+            ...(priceText ? { price: priceText } : {}),
+            ...(specsText ? { specifications: specsText } : {}),
+            imageCount: pageImages.length,
+            mainImage: pageImages[0]?.resolvedUrl || target.thumbUrl || '',
+          };
+
+          const norm = DataNormalizer.normalizeRecord(rawData);
+          await StorageService.addRecords([
+            {
+              jobId: job.id,
+              recordIndex: i,
+              sourceUrl: target.url,
+              title: cleanTitle || target.title,
+              data: rawData,
+              normalizedData: norm.normalized,
+              images: pageImages,
+              confidence: Math.max(0.75, norm.completenessScore / 100),
+              extractedAt: Date.now(),
+            },
+          ]);
+          await StorageService.updateJobStats(job.id, { pagesProcessed: 1 });
+          await get().loadJobs();
+
+          if (config.requestDelayMs > 0 && i < targets.length - 1) {
+            await new Promise((r) => setTimeout(r, config.requestDelayMs));
+          }
+        } catch (pageErr: any) {
+          await StorageService.log(job.id, 'warn', `Failed detail page ${target.url}: ${pageErr?.message}`);
+        }
+      }
+
+      const finalJob = await StorageService.getJob(job.id);
+      if (finalJob?.state !== 'CANCELLED') {
+        await StorageService.updateJobState(job.id, 'COMPLETED');
+      }
     } catch (err: any) {
       await StorageService.updateJobState(job.id, 'FAILED', err.message);
     } finally {
+      set({ scrapeProgress: null });
       await get().loadJobs();
     }
   },
@@ -317,47 +423,145 @@ export const useScraperStore = create<ScraperState>((set, get) => ({
     options?: { autoPaginate?: boolean; maxPages?: number; pageDelayMs?: number }
   ) => {
     const tab = await getActiveTab();
-    const url = tab?.url || 'https://example.com';
+    const startUrl = tab?.url || 'https://example.com';
+    const tabId = tab?.id;
     const autoPaginate = options?.autoPaginate ?? false;
-    const maxPages = options?.maxPages || 5;
+    const maxPages = Math.max(1, options?.maxPages || 5);
     const pageDelayMs = options?.pageDelayMs || 1500;
+
+    // Normalize DetectedField (.name) + SelectorRule (.field) uniformly
+    const fieldSelectors = (schema.fields || []).map((f: any) => ({
+      field: f.field || f.name || 'value',
+      cssSelector: f.cssSelector,
+      xpathFallback: f.xpathFallback,
+      attribute: f.attribute,
+      confidence: f.confidence ?? 0.9,
+    }));
 
     const jobName = autoPaginate
       ? `Multi-Page Scrape: ${schema.title} (up to ${maxPages} pages)`
       : `Scrape: ${schema.title}`;
 
-    const job = await StorageService.createJob(url, jobName, get().performanceConfig);
+    const job = await StorageService.createJob(startUrl, jobName, get().performanceConfig);
 
-    set({ activeJob: job });
+    set({
+      activeJob: job,
+      scrapeProgress: { currentPage: 1, maxPages: autoPaginate ? maxPages : 1, statusText: 'در حال استخراج صفحه ۱...' },
+    });
     await StorageService.updateJobState(job.id, 'RUNNING');
 
     try {
-      let res: any;
-      if (autoPaginate) {
-        res = await sendTabMessage<any>('AUTO_EXTRACT_AND_PAGINATE', {
+      if (!autoPaginate) {
+        const res = await sendTabMessage<any[]>('EXTRACT_BY_RULES', {
           recordSelector: schema.recordSelector,
-          fieldSelectors: schema.fields,
-          jobId: job.id,
-          maxPages,
-          pageDelayMs,
-        });
-      } else {
-        res = await sendTabMessage<any[]>('EXTRACT_BY_RULES', {
-          recordSelector: schema.recordSelector,
-          fieldSelectors: schema.fields,
+          fieldSelectors,
           jobId: job.id,
         });
+
+        if (res && res.success && res.data) {
+          await StorageService.addRecords(res.data);
+          const allImgs = res.data.flatMap((r: any) => r.images || []);
+          if (allImgs.length > 0) await StorageService.addImages(allImgs);
+          await StorageService.updateJobStats(job.id, { pagesProcessed: 1 });
+          await StorageService.updateJobState(job.id, 'COMPLETED');
+        } else {
+          await StorageService.updateJobState(job.id, 'FAILED', res?.error || 'No records extracted');
+        }
+        return;
       }
 
-      if (res && res.success && res.data) {
-        await StorageService.addRecords(res.data);
-        await StorageService.updateJobState(job.id, 'COMPLETED');
-      } else {
-        await StorageService.updateJobState(job.id, 'FAILED', res?.error || 'No records extracted');
+      // Cross-navigation + SPA + Load-More coordinated multi-page loop
+      const seenFingerprints = new Set<string>();
+      let totalExtracted = 0;
+
+      for (let page = 1; page <= maxPages; page++) {
+        // Respect Pause / Cancel states
+        let liveJob = await StorageService.getJob(job.id);
+        while (liveJob?.state === 'PAUSED') {
+          await new Promise((r) => setTimeout(r, 600));
+          liveJob = await StorageService.getJob(job.id);
+        }
+        if (!liveJob || liveJob.state === 'CANCELLED') break;
+
+        set({
+          scrapeProgress: {
+            currentPage: page,
+            maxPages,
+            statusText: `در حال استخراج صفحه ${page} از ${maxPages}... (${totalExtracted} رکورد ذخیره شد)`,
+          },
+        });
+
+        const currentTab = await getActiveTab();
+        const prevUrl = currentTab?.url || startUrl;
+
+        const res = await sendTabMessage<any[]>('EXTRACT_BY_RULES', {
+          recordSelector: schema.recordSelector,
+          fieldSelectors,
+          jobId: job.id,
+          recordIndexOffset: totalExtracted,
+        });
+
+        const batch = res?.success && Array.isArray(res.data) ? res.data : [];
+        const uniqueBatch = batch.filter((rec: any) => {
+          const fp = DataNormalizer.generateFingerprint(rec.normalizedData || rec.data || { title: rec.title });
+          const uniqueKey = `${fp}::${rec.title}`;
+          if (seenFingerprints.has(uniqueKey)) return false;
+          seenFingerprints.add(uniqueKey);
+          return true;
+        });
+
+        if (uniqueBatch.length > 0) {
+          await StorageService.addRecords(uniqueBatch);
+          const imgs = uniqueBatch.flatMap((r: any) => r.images || []);
+          if (imgs.length > 0) await StorageService.addImages(imgs);
+          totalExtracted += uniqueBatch.length;
+        }
+
+        await StorageService.updateJobStats(job.id, { pagesProcessed: 1 });
+        await get().loadJobs();
+
+        // Stop if Load-More/SPA yielded no new records after page 1
+        if (page > 1 && uniqueBatch.length === 0) {
+          break;
+        }
+
+        if (page >= maxPages) break;
+
+        // Trigger Next Page / Load More auto-click
+        set({
+          scrapeProgress: {
+            currentPage: page,
+            maxPages,
+            statusText: `در حال کلیک خودکار و انتقال به صفحه ${page + 1}...`,
+          },
+        });
+
+        const clickRes = await sendTabMessage<any>('CLICK_NEXT_PAGE');
+        if (!clickRes?.success) {
+          // Reached last page or no next pagination button found
+          break;
+        }
+
+        // Wait for either full browser URL navigation or SPA/AJAX DOM load
+        if (tabId) {
+          await waitForTabNavigation(tabId, prevUrl, pageDelayMs, 15000);
+        } else {
+          await new Promise((r) => setTimeout(r, pageDelayMs));
+        }
+      }
+
+      const finalJob = await StorageService.getJob(job.id);
+      if (finalJob?.state !== 'CANCELLED') {
+        if (totalExtracted > 0) {
+          await StorageService.updateJobState(job.id, 'COMPLETED');
+        } else {
+          await StorageService.updateJobState(job.id, 'FAILED', 'No records extracted across pages');
+        }
       }
     } catch (err: any) {
       await StorageService.updateJobState(job.id, 'FAILED', err.message);
     } finally {
+      set({ scrapeProgress: null });
       await get().loadJobs();
     }
   },

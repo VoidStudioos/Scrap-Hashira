@@ -121,7 +121,7 @@ async function crawlAndExtract() {
   fs.mkdirSync(productsDir, { recursive: true });
   fs.mkdirSync(dataDir, { recursive: true });
 
-  const knownIds = [
+  const fallbackIds = [
     1050, 1052, 1053, 1054, 1055, 1056, 1057, 1058, 1059, 1060,
     1061, 1062, 1063, 1064, 1065, 1066, 1067, 1068, 1069, 1071,
     1072, 1073, 1074, 1075, 1076, 1077, 1078, 1079, 1080, 1081,
@@ -130,13 +130,48 @@ async function crawlAndExtract() {
     1104, 1105
   ];
 
-  console.log(`Processing ${knownIds.length} candidate product IDs with clean text extraction...\n`);
+  // Phase 1: Dynamic Sitemap Discovery for ALL products & extra categories
+  console.log('[Phase 1] Discovering ALL products, catalogs & downloads from Sitemap.xml...');
+  const discoveredIdSet = new Set(fallbackIds);
+  const catalogsAndDownloads = [];
+
+  try {
+    const sitemapRes = await fetchWithRetry('https://www.negarkhodro.com/Sitemap.xml');
+    if (sitemapRes && sitemapRes.ok) {
+      const xml = await sitemapRes.text();
+      const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/gi)].map(m => m[1].trim());
+      for (const loc of locs) {
+        const prodMatch = loc.match(/\/GetProduct\/(\d+)/i);
+        if (prodMatch) {
+          discoveredIdSet.add(parseInt(prodMatch[1], 10));
+          continue;
+        }
+        const catMatch = loc.match(/\/(GetPdtCatalog|GetDownload|GetGallery)\/(\d+)\/?(.*)$/i);
+        if (catMatch) {
+          catalogsAndDownloads.push({
+            category: catMatch[1] === 'GetPdtCatalog' ? 'کاتالوگ محصول' : catMatch[1] === 'GetDownload' ? 'فایل دانلود / نرم‌افزار' : 'گالری تصاویر',
+            id: parseInt(catMatch[2], 10),
+            title: decodeURIComponent((catMatch[3] || '').replace(/-/g, ' ')).trim() || `${catMatch[1]} #${catMatch[2]}`,
+            url: loc
+          });
+        }
+      }
+      console.log(`Sitemap discovered ${discoveredIdSet.size} total product IDs and ${catalogsAndDownloads.length} catalog/download/gallery entries.`);
+    }
+  } catch (err) {
+    console.log('Sitemap unavailable, falling back to cached ID list:', err.message);
+  }
+
+  const knownIds = Array.from(discoveredIdSet).sort((a, b) => a - b);
+  console.log(`Processing ${knownIds.length} product IDs with nested-DIV clean text extraction...\n`);
 
   const results = [];
   const manifest = {
     crawlDate: new Date().toISOString(),
     totalDiscovered: knownIds.length,
-    products: []
+    extraCategoriesCount: catalogsAndDownloads.length,
+    products: [],
+    extras: catalogsAndDownloads
   };
 
   // 2. Continuous Crawl Loop
@@ -148,7 +183,8 @@ async function crawlAndExtract() {
     let existingFolder = null;
     if (fs.existsSync(productsDir)) {
       const dirs = fs.readdirSync(productsDir);
-      const match = dirs.find(d => d.includes(`_${id}_`));
+      const idRx = new RegExp(`^\\d+_${id}_`);
+      const match = dirs.find(d => idRx.test(d));
       if (match) {
         existingFolder = path.join(productsDir, match);
       }
@@ -204,11 +240,29 @@ async function crawlAndExtract() {
       fs.writeFileSync(pageHtmlPath, html, 'utf8');
     }
 
-    // Extract clean rich specifications from tab pane
+    // Extract clean rich specifications from #properties tab pane (balanced DIV matching)
     let fullDescription = '';
-    const tabMatch = html.match(/<div[^>]*class=['"][^'"]*tab-pane[^'"]*['"][^>]*>([\s\S]*?)<\/div>/i);
-    if (tabMatch && tabMatch[1]) {
-      fullDescription = cleanHtmlToText(tabMatch[1]);
+    const propStart = html.match(/<div[^>]*\b(?:id=["']?properties["']?|class=["'][^"']*tab-pane[^"']*["'])[^>]*>/i);
+    if (propStart && typeof propStart.index === 'number') {
+      const startIdx = propStart.index + propStart[0].length;
+      let depth = 1;
+      let cursor = startIdx;
+      const divTagRegex = /<\/?div\b[^>]*>/gi;
+      divTagRegex.lastIndex = startIdx;
+      let tagMatch;
+      while ((tagMatch = divTagRegex.exec(html)) !== null) {
+        if (tagMatch[0].startsWith('</')) {
+          depth--;
+          if (depth === 0) {
+            cursor = tagMatch.index;
+            break;
+          }
+        } else {
+          depth++;
+        }
+      }
+      const paneHtml = depth === 0 ? html.slice(startIdx, cursor) : html.slice(startIdx, startIdx + 25000);
+      fullDescription = cleanHtmlToText(paneHtml).slice(0, 32000);
     }
 
     if (!fullDescription || fullDescription.length < 20) {
@@ -354,6 +408,19 @@ async function crawlAndExtract() {
   ];
 
   xlsx.utils.book_append_sheet(wb, ws, 'محصولات نگار خودرو');
+
+  if (catalogsAndDownloads.length > 0) {
+    const wsExtras = xlsx.utils.json_to_sheet(catalogsAndDownloads.map((c, idx) => ({
+      'ردیف': idx + 1,
+      'دسته': c.category,
+      'کد': c.id,
+      'عنوان': c.title,
+      'آدرس (URL)': c.url
+    })));
+    wsExtras['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 10 }, { wch: 50 }, { wch: 65 }];
+    xlsx.utils.book_append_sheet(wb, wsExtras, 'کاتالوگ‌ها و دانلودها');
+    fs.writeFileSync(path.join(dataDir, 'categories_extras.json'), JSON.stringify(catalogsAndDownloads, null, 2), 'utf8');
+  }
 
   const xlsxDataPath = path.join(dataDir, 'negarkhodro_products.xlsx');
   xlsx.writeFile(wb, xlsxDataPath);

@@ -240,7 +240,8 @@ export class LearningEngine {
   /**
    * Resolves a field using CSS first, then XPath fallback, then semantic attributes
    */
-  static extractFieldValue(root: Element, rule: SelectorRule): string {
+  static extractFieldValue(root: Element, rule: SelectorRule | (Partial<SelectorRule> & { name?: string })): string {
+    const fieldName = rule.field || (rule as any).name || '';
     // If no selector or self, extract directly from root
     if (!rule.cssSelector || rule.cssSelector === 'self' || rule.cssSelector === '.') {
       return this.getElementValue(root, rule.attribute);
@@ -277,13 +278,15 @@ export class LearningEngine {
     }
 
     // 3. Fallback: Search by field name in class/aria
-    try {
-      const fallbackEl = root.querySelector(`[class*="${rule.field}" i], [id*="${rule.field}" i], [aria-label*="${rule.field}" i]`);
-      if (fallbackEl) {
-        return this.getElementValue(fallbackEl, rule.attribute);
+    if (fieldName) {
+      try {
+        const fallbackEl = root.querySelector(`[class*="${fieldName}" i], [id*="${fieldName}" i], [aria-label*="${fieldName}" i]`);
+        if (fallbackEl) {
+          return this.getElementValue(fallbackEl, rule.attribute);
+        }
+      } catch {
+        // Ignore
       }
-    } catch {
-      // Ignore
     }
 
     return '';

@@ -29,6 +29,9 @@ export const VisualSelectorPanel: React.FC = () => {
     setVisualSelectorActive,
     visualSelectorData,
     setVisualSelectorData,
+    activeTabUrl,
+    startOneClickJob,
+    clickNextPage,
     loadProfiles,
     setView,
     openDemoPage,
@@ -36,11 +39,14 @@ export const VisualSelectorPanel: React.FC = () => {
   } = useScraperStore();
 
   const [fields, setFields] = useState<SelectorRule[]>([]);
-  const [currentFieldName, setCurrentFieldName] = useState<string>('Item');
+  const [currentFieldName, setCurrentFieldName] = useState<string>('product_name');
   const [activeCssSelector, setActiveCssSelector] = useState<string>('');
   const [currentMatchCount, setCurrentMatchCount] = useState<number>(0);
   const [extractedPreview, setExtractedPreview] = useState<any[]>([]);
   const [isDownloadingImages, setIsDownloadingImages] = useState<boolean>(false);
+  const [autoPaginateVisual, setAutoPaginateVisual] = useState<boolean>(true);
+  const [maxPagesVisual, setMaxPagesVisual] = useState<number>(5);
+  const [builderNotice, setBuilderNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const listener = (message: any, _sender: any, sendResponse?: (res: any) => void) => {
@@ -157,6 +163,112 @@ export const VisualSelectorPanel: React.FC = () => {
     await downloader.start();
     setIsDownloadingImages(false);
     alert(`Downloaded ${imagesToDownload.length} images to your downloads folder.`);
+  };
+
+  const handleAddFieldToSchema = () => {
+    if (!activeCssSelector.trim()) return;
+    const fieldName = currentFieldName.trim() || `field_${fields.length + 1}`;
+    const isImg = extractedPreview.some((i) => i.isImage);
+    const nextRule: SelectorRule = {
+      field: fieldName,
+      cssSelector: activeCssSelector.trim(),
+      xpathFallback: visualSelectorData?.xpath || '',
+      attribute: isImg ? 'src' : 'text',
+      confidence: 0.95,
+      isCustom: true,
+    };
+    setFields((prev) => [...prev.filter((f) => f.field !== fieldName), nextRule]);
+    setCurrentFieldName(`field_${fields.length + 2}`);
+    setBuilderNotice(`ستون «${fieldName}» به الگو اضافه شد.`);
+    setTimeout(() => setBuilderNotice(null), 2500);
+  };
+
+  const handleSaveAsProfile = async () => {
+    const activeFields: SelectorRule[] =
+      fields.length > 0
+        ? fields
+        : activeCssSelector.trim()
+        ? [
+            {
+              field: currentFieldName.trim() || 'Item',
+              cssSelector: activeCssSelector.trim(),
+              xpathFallback: visualSelectorData?.xpath || '',
+              attribute: 'text',
+              confidence: 0.9,
+              isCustom: true,
+            },
+          ]
+        : [];
+    if (activeFields.length === 0) return;
+
+    let domain = 'example.com';
+    try {
+      domain = new URL(activeTabUrl || window.location.href).hostname || 'custom-site';
+    } catch {}
+
+    await StorageService.saveProfile({
+      domain,
+      name: `Visual Profile (${domain})`,
+      pageType: 'catalog',
+      urlPattern: '*',
+      recordSelector: activeFields[0].cssSelector,
+      fieldSelectors: activeFields,
+      successCount: 1,
+      failureCount: 0,
+      confidenceScore: 0.92,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    await loadProfiles();
+    setBuilderNotice('الگوی انتخاب‌شده با موفقیت در یادگیری هوشمند ذخیره شد!');
+    setTimeout(() => setBuilderNotice(null), 3000);
+  };
+
+  const handleRunVisualMultiPageScrape = async () => {
+    const activeFields =
+      fields.length > 0
+        ? fields
+        : activeCssSelector.trim()
+        ? [
+            {
+              field: currentFieldName.trim() || 'product_name',
+              cssSelector: 'self',
+              xpathFallback: visualSelectorData?.xpath || '',
+              attribute: extractedPreview.some((i) => i.isImage) ? 'src' : 'text',
+              confidence: 0.9,
+            },
+          ]
+        : [];
+    if (activeFields.length === 0) return;
+
+    const recordSel = fields.length > 1 ? '__MULTI_COLUMN_ZIP__' : activeCssSelector.trim() || activeFields[0].cssSelector;
+    const schemaFields = activeFields.map((f, idx) => ({
+      name: f.field,
+      cssSelector: fields.length <= 1 && idx === 0 ? 'self' : f.cssSelector,
+      xpathFallback: f.xpathFallback || '',
+      attribute: f.attribute || 'text',
+      sampleValue: extractedPreview[0]?.value || '',
+      confidence: f.confidence,
+    }));
+
+    setVisualSelectorActive(false);
+    setView('dashboard');
+    await startOneClickJob(
+      {
+        type: 'catalog',
+        title: `Visual Selection (${activeFields.map((f) => f.field).join(', ')})`,
+        recordSelector: recordSel,
+        confidence: 0.92,
+        sampleCount: currentMatchCount || extractedPreview.length,
+        fields: schemaFields,
+        previewRecords: [],
+      },
+      {
+        autoPaginate: autoPaginateVisual,
+        maxPages: maxPagesVisual,
+        pageDelayMs: 1500,
+      }
+    );
   };
 
   return (
@@ -341,8 +453,18 @@ export const VisualSelectorPanel: React.FC = () => {
               />
             </div>
 
-            {/* Direct Export Buttons */}
+            {/* Direct Export Buttons & Multi-Page Builder */}
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAddFieldToSchema}
+                disabled={!activeCssSelector.trim()}
+                className="flex items-center space-x-1 rtl:space-x-reverse bg-teal-600 hover:bg-teal-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>افزودن به ستون‌ها</span>
+              </button>
+
               <button
                 onClick={handleExportExtractedExcel}
                 disabled={extractedPreview.length === 0}
@@ -372,6 +494,79 @@ export const VisualSelectorPanel: React.FC = () => {
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Multi-Field Builder & Auto-Paginate Bar */}
+          <div className="bg-slate-900/80 border border-slate-700 rounded-lg p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400 font-semibold">ستون‌های الگو:</span>
+                {fields.length === 0 ? (
+                  <span className="text-[11px] text-slate-500">ستون فعلی یا چند ستون اضافه کنید</span>
+                ) : (
+                  fields.map((f, i) => (
+                    <span
+                      key={i}
+                      className="inline-flex items-center gap-1 bg-slate-800 border border-teal-500/40 text-teal-200 px-2 py-0.5 rounded text-[11px]"
+                    >
+                      <span>{f.field}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFields((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="text-rose-400 hover:text-rose-300 font-bold ml-1"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={autoPaginateVisual}
+                    onChange={(e) => setAutoPaginateVisual(e.target.checked)}
+                    className="accent-emerald-500"
+                  />
+                  <span>صفحه بعد خودکار</span>
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={maxPagesVisual}
+                  onChange={(e) => setMaxPagesVisual(parseInt(e.target.value, 10) || 1)}
+                  disabled={!autoPaginateVisual}
+                  className="w-12 bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5 text-center text-emerald-300 font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveAsProfile}
+                  className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-purple-300 border border-purple-500/30 px-2.5 py-1 rounded text-[11px] transition"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>ذخیره الگو</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => clickNextPage()}
+                  className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/30 px-2.5 py-1 rounded text-[11px] transition"
+                >
+                  <span>کلیک صفحه بعد</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunVisualMultiPageScrape}
+                  className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1 rounded text-[11px] transition"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>اجرای کامل در پروژه</span>
+                </button>
+              </div>
+            </div>
+            {builderNotice && <p className="text-[11px] text-emerald-400 font-medium">{builderNotice}</p>}
           </div>
         </div>
       ) : (

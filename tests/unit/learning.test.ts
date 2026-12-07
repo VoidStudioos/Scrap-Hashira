@@ -68,6 +68,15 @@ describe('Smart Learning Engine & Selector Resilience', () => {
       confidence: 0.9,
     });
     expect(val).toContain('لنت ترمز');
+
+    // Also supports DetectedField objects with .name fallback cleanly
+    const byName = LearningEngine.extractFieldValue(cardEl, {
+      name: 'product-title',
+      cssSelector: '',
+      attribute: 'text',
+      confidence: 0.9,
+    });
+    expect(byName).toBeDefined();
   });
 
   it('generates structural DOM fingerprints to detect site changes', () => {

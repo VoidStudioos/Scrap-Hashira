@@ -111,3 +111,52 @@ export async function sendTabMessage<T = any>(
     });
   });
 }
+
+/**
+ * Waits for a tab to finish navigating/reloading after clicking a pagination link.
+ */
+export async function waitForTabNavigation(
+  tabId: number,
+  prevUrl: string,
+  extraDelayMs: number = 1200,
+  timeoutMs: number = 15000
+): Promise<{ navigated: boolean; url: string }> {
+  if (typeof chrome === 'undefined' || !chrome.tabs) {
+    await new Promise((r) => setTimeout(r, extraDelayMs));
+    return { navigated: false, url: prevUrl };
+  }
+
+  const start = Date.now();
+  let sawLoading = false;
+  let currentUrl = prevUrl;
+
+  // Give browser a brief moment to start navigation if link was clicked
+  await new Promise((r) => setTimeout(r, 350));
+
+  while (Date.now() - start < timeoutMs) {
+    const tab = await new Promise<chrome.tabs.Tab | null>((resolve) => {
+      chrome.tabs.get(tabId, (t) => {
+        void chrome.runtime.lastError;
+        resolve(t || null);
+      });
+    });
+
+    if (!tab) break;
+    if (tab.url) currentUrl = tab.url;
+
+    if (tab.status === 'loading') {
+      sawLoading = true;
+    } else if (tab.status === 'complete' && (sawLoading || currentUrl !== prevUrl)) {
+      await ensureContentScriptReady(tabId);
+      await new Promise((r) => setTimeout(r, Math.min(extraDelayMs, 1000)));
+      return { navigated: true, url: currentUrl };
+    } else if (tab.status === 'complete' && Date.now() - start >= extraDelayMs) {
+      // No full reload happened (SPA / Load-More / AJAX update)
+      return { navigated: currentUrl !== prevUrl, url: currentUrl };
+    }
+
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  return { navigated: currentUrl !== prevUrl, url: currentUrl };
+}

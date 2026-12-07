@@ -18,16 +18,18 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // API: Get current dataset
+  // API: Get current dataset + extra categories
   if (pathname === '/api/data') {
     const jsonPath = path.join(ROOT_DIR, 'negarkhodro_products.json');
+    const extrasPath = path.join(ROOT_DIR, 'outputs', 'negarkhodro', 'data', 'categories_extras.json');
+    const extras = fs.existsSync(extrasPath) ? JSON.parse(fs.readFileSync(extrasPath, 'utf8')) : [];
     if (fs.existsSync(jsonPath)) {
       const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ success: true, count: data.length, data }));
+      res.end(JSON.stringify({ success: true, count: data.length, extrasCount: extras.length, extras, data }));
     } else {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, count: 0, data: [] }));
+      res.end(JSON.stringify({ success: true, count: 0, extrasCount: extras.length, extras, data: [] }));
     }
     return;
   }
@@ -206,7 +208,9 @@ function renderDashboardHtml() {
     .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; background: rgba(16, 185, 129, 0.15); color: #34d399; }
     .folder-badge { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 11px; background: #1e293b; color: #38bdf8; font-family: monospace; }
     .product-title { font-weight: 600; color: #fff; margin-bottom: 4px; }
-    .product-desc { font-size: 11px; color: var(--text-muted); line-height: 1.5; max-height: 80px; overflow-y: auto; }
+    .product-desc { font-size: 11px; color: var(--text-muted); line-height: 1.65; max-height: 110px; overflow-y: auto; white-space: pre-line; }
+    .search-input { flex: 1; min-width: 240px; background: #0f172a; border: 1px solid var(--border); color: var(--text); padding: 9px 14px; border-radius: 8px; font-size: 13px; outline: none; }
+    .search-input:focus { border-color: var(--primary); }
     #logOutput { background: #000; color: #10b981; font-family: monospace; font-size: 12px; padding: 12px; border-radius: 8px; margin-top: 12px; display: none; direction: ltr; text-align: left; max-height: 200px; overflow-y: auto; }
   </style>
 </head>
@@ -235,8 +239,8 @@ function renderDashboardHtml() {
         <div class="stat-val" id="folderCount">0</div>
       </div>
       <div class="stat-card">
-        <div class="stat-title">سایت هدف</div>
-        <div class="stat-val" style="font-size: 15px; margin-top: 6px; color: #e5e7eb;">نگار خودرو (negarkhodro.com)</div>
+        <div class="stat-title">کاتالوگ و دانلودهای جانبی</div>
+        <div class="stat-val" id="extrasCount">0</div>
       </div>
       <div class="stat-card">
         <div class="stat-title">ساختار ذخیره‌سازی</div>
@@ -260,6 +264,7 @@ function renderDashboardHtml() {
       <a href="/download/json" class="btn btn-outline">
         📜 دانلود JSON
       </a>
+      <input type="text" id="searchInput" class="search-input" placeholder="🔍 جستجو در عنوان، کد یا مشخصات محصول..." oninput="filterRows()">
     </div>
 
     <pre id="logOutput"></pre>
@@ -284,40 +289,70 @@ function renderDashboardHtml() {
   </div>
 
   <script>
+    let allProducts = [];
+
+    function renderTable(items) {
+      const tbody = document.getElementById('dataTable');
+      tbody.innerHTML = '';
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 24px;">موردی یافت نشد.</td></tr>';
+        return;
+      }
+      items.forEach((p, idx) => {
+        const tr = document.createElement('tr');
+        const rawImg = p['تصویر اصلی (فایل)'] || p['فایل تصویر ذخیره شده'] || '';
+        const imgSrc = rawImg.startsWith('http') ? rawImg : '/' + rawImg;
+        const folder = p['پوشه محصول'] || ('product_' + String(idx + 1).padStart(2, '0'));
+        const titleTxt = p['عنوان محصول'] || '';
+        const urlTxt = p['آدرس صفحه (URL)'] || '#';
+        const descTxt = p['مشخصات و قابلیت‌ها'] || 'اطلاعات در فایل info.json ذخیره شده است.';
+        const sizeVal = p['حجم تصویر اصلی (KB)'] || p['حجم فایل تصویر (KB)'];
+
+        tr.innerHTML = \`
+          <td>\${idx + 1}</td>
+          <td>
+            <img src="\${imgSrc}" class="thumb" onerror="this.src='https://via.placeholder.com/80?text=No+Img'">
+          </td>
+          <td>
+            <div class="product-title">\${titleTxt}</div>
+            <a href="\${urlTxt}" target="_blank" style="color: #38bdf8; font-size: 11px; text-decoration: none;">مشاهده صفحه اصلی &larr;</a>
+          </td>
+          <td>
+            <span class="folder-badge">📁 \${folder}</span>
+          </td>
+          <td>
+            <div class="product-desc">\${descTxt}</div>
+          </td>
+          <td>\${sizeVal ? sizeVal + ' KB' : '-'}</td>
+        \`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function filterRows() {
+      const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+      if (!q) {
+        renderTable(allProducts);
+        return;
+      }
+      const filtered = allProducts.filter(p =>
+        String(p['عنوان محصول'] || '').toLowerCase().includes(q) ||
+        String(p['کد محصول'] || '').toLowerCase().includes(q) ||
+        String(p['مشخصات و قابلیت‌ها'] || '').toLowerCase().includes(q)
+      );
+      renderTable(filtered);
+    }
+
     async function loadData() {
       try {
         const res = await fetch('/api/data');
         const json = await res.json();
         if (json.success && json.data) {
+          allProducts = json.data;
           document.getElementById('productCount').textContent = json.count;
           document.getElementById('folderCount').textContent = json.count;
-          const tbody = document.getElementById('dataTable');
-          tbody.innerHTML = '';
-          json.data.forEach((p, idx) => {
-            const tr = document.createElement('tr');
-            const rawImg = p['تصویر اصلی (فایل)'] || p['فایل تصویر ذخیره شده'] || '';
-            const imgSrc = rawImg.startsWith('http') ? rawImg : '/' + rawImg;
-            const folder = p['پوشه محصول'] || ('product_' + String(idx + 1).padStart(2, '0'));
-
-            tr.innerHTML = \`
-              <td>\${idx + 1}</td>
-              <td>
-                <img src="\${imgSrc}" class="thumb" onerror="this.src='https://via.placeholder.com/80?text=No+Img'">
-              </td>
-              <td>
-                <div class="product-title">\${p['عنوان محصول']}</div>
-                <a href="\${p['آدرس صفحه (URL)']}" target="_blank" style="color: #38bdf8; font-size: 11px; text-decoration: none;">مشاهده صفحه اصلی &larr;</a>
-              </td>
-              <td>
-                <span class="folder-badge">📁 \${folder}</span>
-              </td>
-              <td>
-                <div class="product-desc">\${p['مشخصات و قابلیت‌ها'] || 'اطلاعات در فایل info.json ذخیره شده است.'}</div>
-              </td>
-              <td>\${p['حجم تصویر اصلی (KB)'] || p['حجم فایل تصویر (KB)'] ? (p['حجم تصویر اصلی (KB)'] || p['حجم فایل تصویر (KB)']) + ' KB' : '-'}</td>
-            \`;
-            tbody.appendChild(tr);
-          });
+          document.getElementById('extrasCount').textContent = json.extrasCount || 0;
+          renderTable(allProducts);
         }
       } catch (e) {
         console.error(e);

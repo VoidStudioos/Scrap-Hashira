@@ -79,9 +79,16 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       }
 
       case 'EXTRACT_BY_RULES': {
-        const { recordSelector, fieldSelectors, jobId } = payload;
-        const records = extractRecordsFromDom(recordSelector, fieldSelectors, jobId || '');
+        const { recordSelector, fieldSelectors, jobId, recordIndexOffset = 0 } = payload;
+        const records = extractRecordsFromDom(recordSelector, fieldSelectors, jobId || '', recordIndexOffset);
         sendResponse({ success: true, data: records });
+        return;
+      }
+
+      case 'DISCOVER_DETAIL_LINKS': {
+        const { pattern = '' } = payload || {};
+        const links = discoverDetailLinksFromDom(pattern);
+        sendResponse({ success: true, data: links });
         return;
       }
 
@@ -181,26 +188,196 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
   });
 }
 
-function extractRecordsFromDom(recordSelector: string, fieldSelectors: any[], jobId: string) {
-  const elements = Array.from(document.querySelectorAll(recordSelector));
+function discoverDetailLinksFromDom(pattern: string): { title: string; url: string; thumbUrl?: string }[] {
+  const patterns = pattern
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const escaped = p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+      return new RegExp(escaped, 'i');
+    });
+
+  const seen = new Set<string>();
+  const results: { title: string; url: string; thumbUrl?: string }[] = [];
+  const anchors = Array.from(document.querySelectorAll('a[href]')) as HTMLAnchorElement[];
+
+  for (const a of anchors) {
+    const rawHref = a.getAttribute('href') || '';
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) {
+      continue;
+    }
+
+    let resolved = rawHref;
+    try {
+      resolved = new URL(rawHref, window.location.href).href;
+    } catch {
+      continue;
+    }
+
+    if (seen.has(resolved)) continue;
+
+    // Match pattern against pathname+search or full URL
+    let pathPlusSearch = resolved;
+    try {
+      const u = new URL(resolved);
+      if (u.origin !== window.location.origin) continue;
+      pathPlusSearch = u.pathname + u.search;
+    } catch {}
+
+    const matches =
+      patterns.length === 0 ||
+      patterns.some((rx) => rx.test(pathPlusSearch) || rx.test(resolved));
+
+    if (!matches) continue;
+
+    seen.add(resolved);
+    const img = a.querySelector('img') || a.closest('[class*="product"], [class*="item"], [class*="card"], li, article')?.querySelector('img');
+    const thumbRaw = img?.getAttribute('src') || img?.getAttribute('data-src') || '';
+    let thumbUrl: string | undefined;
+    if (thumbRaw) {
+      try {
+        thumbUrl = new URL(thumbRaw, window.location.href).href;
+      } catch {}
+    }
+
+    const title = DataNormalizer.normalizeText(
+      a.getAttribute('title') || a.textContent || img?.getAttribute('alt') || ''
+    ) || pathPlusSearch;
+
+    results.push({ title, url: resolved, thumbUrl });
+  }
+
+  return results;
+}
+
+function extractRecordsFromDom(
+  recordSelector: string,
+  fieldSelectors: any[],
+  jobId: string,
+  recordIndexOffset: number = 0
+) {
+  if (recordSelector === '__MULTI_COLUMN_ZIP__' && Array.isArray(fieldSelectors) && fieldSelectors.length > 0) {
+    const columns = fieldSelectors.map((rule) => {
+      const key = rule.field || rule.name || 'value';
+      let matched: Element[] = [];
+      try {
+        matched = Array.from(document.querySelectorAll(rule.cssSelector));
+      } catch {}
+      return { key, rule, matched };
+    });
+
+    const rowCount = Math.max(0, ...columns.map((c) => c.matched.length));
+    const zipResults: any[] = [];
+    for (let idx = 0; idx < rowCount; idx++) {
+      const rawData: Record<string, any> = {};
+      const images: any[] = [];
+      for (const col of columns) {
+        const targetEl = col.matched[idx];
+        const val = targetEl ? LearningEngine.getElementValue(targetEl, col.rule.attribute) : '';
+        rawData[col.key] = val;
+        if (targetEl && (col.rule.attribute === 'src' || targetEl.tagName.toLowerCase() === 'img' || col.key === 'image')) {
+          if (val) {
+            let resolvedImg = val;
+            try {
+              resolvedImg = new URL(val, window.location.href).href;
+            } catch {}
+            images.push({
+              jobId,
+              sourceUrl: resolvedImg,
+              resolvedUrl: resolvedImg,
+              fileName: `img_${recordIndexOffset + idx + 1}.jpg`,
+              classification: 'product',
+              confidence: 0.9,
+              status: 'discovered',
+              downloadAttempts: 0,
+            });
+          }
+        }
+      }
+
+      const norm = DataNormalizer.normalizeRecord(rawData);
+      const titleCandidate =
+        rawData.product_name ||
+        rawData.title ||
+        rawData.name ||
+        Object.values(rawData).find((v) => typeof v === 'string' && v.trim().length > 1 && !v.startsWith('http')) ||
+        `Record #${recordIndexOffset + idx + 1}`;
+
+      zipResults.push({
+        jobId,
+        recordIndex: recordIndexOffset + idx,
+        sourceUrl: window.location.href,
+        title: String(titleCandidate).slice(0, 180),
+        data: rawData,
+        normalizedData: norm.normalized,
+        images,
+        confidence: norm.completenessScore / 100,
+        extractedAt: Date.now(),
+      });
+    }
+    return zipResults;
+  }
+
+  let elements: Element[] = [];
+  try {
+    elements = Array.from(document.querySelectorAll(recordSelector));
+  } catch {
+    elements = [];
+  }
   const results: any[] = [];
 
   elements.forEach((el, idx) => {
     const rawData: Record<string, any> = {};
 
-    for (const rule of fieldSelectors) {
-      rawData[rule.field] = LearningEngine.extractFieldValue(el, rule);
+    for (const rule of fieldSelectors || []) {
+      const key = rule.field || rule.name || 'value';
+      rawData[key] = LearningEngine.extractFieldValue(el, { ...rule, field: key });
+    }
+
+    // Resolve relative URLs for image/url fields
+    const images: any[] = [];
+    const imgRaw = rawData.image || el.querySelector('img')?.getAttribute('src') || el.querySelector('img')?.getAttribute('data-src') || '';
+    if (imgRaw) {
+      let resolvedImg = imgRaw;
+      try {
+        resolvedImg = new URL(imgRaw, window.location.href).href;
+      } catch {}
+      rawData.image = resolvedImg;
+      images.push({
+        jobId,
+        sourceUrl: resolvedImg,
+        resolvedUrl: resolvedImg,
+        fileName: `img_${recordIndexOffset + idx + 1}.jpg`,
+        classification: 'product',
+        confidence: 0.9,
+        status: 'discovered',
+        downloadAttempts: 0,
+      });
+    }
+
+    if (rawData.url && typeof rawData.url === 'string' && !rawData.url.startsWith('http')) {
+      try {
+        rawData.url = new URL(rawData.url, window.location.href).href;
+      } catch {}
     }
 
     const norm = DataNormalizer.normalizeRecord(rawData);
+    const titleCandidate =
+      rawData.product_name ||
+      rawData.title ||
+      rawData.name ||
+      Object.values(rawData).find((v) => typeof v === 'string' && v.trim().length > 1 && !v.startsWith('http')) ||
+      `Record #${recordIndexOffset + idx + 1}`;
+
     results.push({
       jobId,
-      recordIndex: idx,
+      recordIndex: recordIndexOffset + idx,
       sourceUrl: window.location.href,
-      title: rawData.product_name || rawData.title || `Record #${idx + 1}`,
+      title: String(titleCandidate).slice(0, 180),
       data: rawData,
       normalizedData: norm.normalized,
-      images: [],
+      images,
       confidence: norm.completenessScore / 100,
       extractedAt: Date.now(),
     });
